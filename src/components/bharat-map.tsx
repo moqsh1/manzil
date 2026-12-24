@@ -1313,11 +1313,11 @@ export function BharatMap() {
 
       <header className="absolute inset-x-0 top-0 z-30 px-3 pt-3">
         <div className="mx-auto flex max-w-3xl items-center gap-2">
-          <div className="shrink-0">
-            <p className="inline-block rounded-lg bg-jaipur px-2 py-1 font-display text-xl font-bold leading-none text-paper">
+          <div className="shrink-0 rounded-xl border border-line bg-white px-2 py-1.5 shadow-sm">
+            <p className="inline-block rounded-lg bg-[#146b2e] px-2 py-1 font-display text-xl font-bold leading-none text-white">
               मंज़िल
             </p>
-            <p className="mt-1 text-xs font-semibold text-ink">दूरी और रास्ता</p>
+            <p className="mt-1 px-0.5 text-xs font-semibold text-ink">दूरी और रास्ता</p>
           </div>
           <div className="relative min-w-0 flex-1">
             <label className="relative block">
