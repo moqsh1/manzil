@@ -1742,7 +1742,7 @@ export function BharatMap() {
                               {place.state ? ` · ${place.state}` : ""}
                             </p>
                             {next ? (
-                              <p className="mt-0.5 text-[11px] leading-snug text-[#737373]">
+                              <p className="mt-0.5 text-[13px] leading-snug text-[#737373]">
                                 {hopKm != null
                                   ? `अगले स्थान ${next.place.name} से दूरी ${formatKm(hopKm)} किमी${hopSeconds != null ? ` · लगभग ${formatDrive(hopSeconds)}` : ""}`
                                   : `अगले स्थान ${next.place.name} से दूरी …`}
