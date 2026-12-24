@@ -1,0 +1,232 @@
+@import "tailwindcss";
+@import "leaflet/dist/leaflet.css";
+
+@theme {
+  --color-paper: #f3eee4;
+  --color-paper-2: #fffaf3;
+  --color-ink: #1e1a16;
+  --color-muted: #74685c;
+  --color-line: #e6dcce;
+  --color-jaipur: #c2410c;
+  --color-jaipur-deep: #9a3412;
+  --font-sans: "Noto Sans Devanagari", "Nirmala UI", sans-serif;
+  --font-display: "Tiro Devanagari Hindi", "Noto Serif Devanagari", serif;
+  --radius-card: 1.25rem;
+}
+
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  html,
+  body {
+    height: 100%;
+    overflow: hidden;
+    background: var(--color-paper);
+    color: var(--color-ink);
+  }
+
+  button,
+  a,
+  input {
+    touch-action: manipulation;
+  }
+}
+
+.app-shell {
+  height: 100dvh;
+}
+
+.leaflet-container {
+  height: 100%;
+  width: 100%;
+  background: #f3eee4;
+  font-family: var(--font-sans);
+}
+
+.leaflet-container svg,
+.leaflet-container canvas,
+.leaflet-container img {
+  max-width: none !important;
+  max-height: none !important;
+}
+
+.leaflet-control-attribution {
+  background: color-mix(in srgb, var(--color-paper) 82%, transparent);
+  color: var(--color-muted);
+  font-size: 0.65rem;
+  max-width: 70vw;
+}
+
+.leaflet-control-zoom {
+  display: none;
+}
+
+.leaflet-bar {
+  border: 1px solid var(--color-line);
+  box-shadow: none;
+  overflow: hidden;
+}
+
+.leaflet-bar a {
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+  border-bottom-color: var(--color-line);
+  width: 2.25rem;
+  height: 2.25rem;
+  line-height: 2.25rem;
+}
+
+.leaflet-top.leaflet-right {
+  top: 7.25rem;
+}
+
+.place-pin {
+  background: transparent;
+  border: 0;
+}
+
+.place-label {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.75rem;
+  transform: translate(-50%, calc(-100% - 8px));
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+  border: 1px solid var(--color-line);
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+  box-shadow: 0 1px 2px rgb(30 26 22 / 0.14);
+}
+
+.place-label.is-metro,
+.place-label.is-shehar {
+  background: #146b2e;
+  color: #ffffff;
+  border-color: #0d4f21;
+  font-weight: 700;
+}
+
+.place-label.is-sacred {
+  background: #e07a14;
+  color: #1a1008;
+  border-color: #b85a08;
+  font-weight: 700;
+}
+
+.place-label.is-capital {
+  background: #1e4b8f;
+  color: #ffffff;
+  border-color: #143668;
+  font-weight: 700;
+}
+
+.district-label {
+  display: inline-block;
+  transform: translate(-50%, -50%);
+  padding: 0.08rem 0.38rem;
+  border-radius: 0.35rem;
+  background: #146b2e;
+  color: #ffffff;
+  border: 1px solid #0d4f21;
+  font-family: var(--font-sans);
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 1px 2px rgb(20 40 20 / 0.28);
+}
+
+.district-label.is-md {
+  font-size: 0.72rem;
+}
+
+.district-label.is-lg {
+  font-size: 0.8rem;
+}
+
+.leaflet-marker-icon.district-hit {
+  pointer-events: auto !important;
+}
+
+.district-label.is-tap {
+  pointer-events: auto;
+  cursor: pointer;
+  display: inline-block;
+  width: auto;
+  height: auto;
+  padding: 0.12rem 0.42rem;
+  border-radius: 0.4rem;
+  font-size: 0.68rem;
+  line-height: 1.2;
+}
+
+.leaflet-stateNames-pane,
+.leaflet-stateNames-pane * {
+  pointer-events: none !important;
+}
+
+.state-label {
+  display: inline-block;
+  transform: translate(-50%, -50%);
+  color: #3a1020;
+  font-family: var(--font-display);
+  font-size: 0.95rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  text-shadow:
+    0 0 8px #fffaf3,
+    0 0 8px #fffaf3,
+    0 1px 0 #fffaf3,
+    0 -1px 0 #fffaf3,
+    1px 0 0 #fffaf3,
+    -1px 0 0 #fffaf3;
+  pointer-events: none;
+}
+
+.state-label.is-near {
+  font-size: 1.15rem;
+}
+
+.state-label.is-close {
+  font-size: 1.4rem;
+}
+.place-label.is-below {
+  transform: translate(-50%, 12px);
+}
+
+.place-label.is-lower {
+  transform: translate(-50%, 46px);
+}
+.place-label.is-jaipur,
+.place-label.is-on {
+  background: var(--color-jaipur);
+  color: var(--color-paper);
+  border-color: var(--color-jaipur-deep);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sheet-in {
+    animation: sheet-up 220ms ease-out;
+  }
+}
+
+@keyframes sheet-up {
+  from {
+    transform: translateY(0.75rem);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}

@@ -1,0 +1,320 @@
+import { createServerFn } from "@tanstack/react-start";
+
+export type GoogleRoad = {
+  km: number;
+  seconds: number;
+  via: string;
+  gapKm: number | null;
+  near: string | null;
+  path: [number, number][];
+  routes: { km: number; seconds: number; via: string; path: [number, number][] }[];
+  shaped?: boolean;
+};
+
+type Input = { lat: number; lng: number; fromLat?: number; fromLng?: number; shape?: boolean };
+type Drive = { km: number; seconds: number; via: string; path: [number, number][] };
+type Snap = { lat: number; lng: number; gapKm: number };
+
+const JAIPUR = { lat: 26.9124, lng: 75.7873 };
+const cache = new Map<string, GoogleRoad | null>();
+
+function locationMessage(query: string, lat?: number, lng?: number) {
+  const tokens = [`1s${query}`];
+  if (lat !== undefined && lng !== undefined) {
+    tokens.push("3m2", `3d${lat}`, `4d${lng}`);
+  }
+  tokens.push("6e0");
+  return `1m${tokens.length}!${tokens.join("!")}`;
+}
+
+function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number) {
+  const p = Math.PI / 180;
+  const x = (lat2 - lat1) * p;
+  const y = (lng2 - lng1) * p;
+  const h =
+    Math.sin(x / 2) ** 2 +
+    Math.cos(lat1 * p) * Math.cos(lat2 * p) * Math.sin(y / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.sqrt(h));
+}
+
+function routePath(
+  text: string,
+  fromLat: number,
+  fromLng: number,
+  lat: number,
+  lng: number,
+): [number, number][] {
+  const pts: [number, number][] = [[fromLat, fromLng]];
+  const mark = /maneuver\\u003d'[A-Z_]+'/g;
+  let match: RegExpExecArray | null;
+  while ((match = mark.exec(text))) {
+    const window = text.slice(match.index, match.index + 2200);
+    const coords = [...window.matchAll(/\[null,null,(-?\d{1,2}\.\d+),(-?\d{2,3}\.\d+)\]/g)];
+    for (const hit of coords) {
+      const point: [number, number] = [Number(hit[1]), Number(hit[2])];
+      if (point[0] < 6 || point[0] > 38 || point[1] < 68 || point[1] > 98) continue;
+      const prev = pts[pts.length - 1];
+      if (Math.hypot(prev[0] - point[0], prev[1] - point[1]) < 0.012) continue;
+      if (haversineKm(prev[0], prev[1], point[0], point[1]) > 90) continue;
+      const prevOut = haversineKm(fromLat, fromLng, prev[0], prev[1]);
+      const nextOut = haversineKm(fromLat, fromLng, point[0], point[1]);
+      if (pts.length > 3 && nextOut + 25 < prevOut) continue;
+      pts.push([Number(point[0].toFixed(4)), Number(point[1].toFixed(4))]);
+    }
+  }
+  const last = pts[pts.length - 1];
+  if (Math.hypot(last[0] - lat, last[1] - lng) > 0.02) {
+    pts.push([Number(lat.toFixed(4)), Number(lng.toFixed(4))]);
+  }
+  if (pts.length > 240) {
+    const step = Math.ceil(pts.length / 200);
+    const slim = pts.filter((_, index) => index % step === 0);
+    slim.push(pts[pts.length - 1]);
+    return slim;
+  }
+  return pts.length > 2 ? pts : [];
+}
+
+function parseRoutes(raw: string, fromLat: number, fromLng: number, lat: number, lng: number): Drive[] {
+  const text = raw.startsWith(")]}'") ? raw.slice(4) : raw;
+  const re = /"([^"\\]{1,80})",\[(\d{4,8}),"([0-9,.]+) km"[^\]]*\],\[(\d+),/g;
+  const found: { index: number; via: string; labelKm: number; seconds: number }[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(text))) {
+    const labelKm = Number(match[3].replace(/,/g, ""));
+    const seconds = Number(match[4]);
+    if (!Number.isFinite(labelKm) || labelKm < 1 || labelKm > 6000) continue;
+    if (!Number.isFinite(seconds) || seconds < 60) continue;
+    const via = match[1].slice(0, 80);
+    const twin = found.some((row) => row.via === via && Math.abs(row.labelKm - labelKm) < 2);
+    if (twin) continue;
+    found.push({ index: match.index, via, labelKm, seconds });
+    if (found.length >= 3) break;
+  }
+  return found.map((row, index) => {
+    const end = found[index + 1]?.index ?? Math.min(text.length, row.index + 180_000);
+    const slice = text.slice(row.index, end);
+    const live = slice.match(/\[\[(\d{3,7}),"\d+ hr/);
+    const seconds = live ? Number(live[1]) : row.seconds;
+    const km = row.labelKm >= 10 ? Math.round(row.labelKm) : Math.round(row.labelKm * 10) / 10;
+    return { km, seconds, via: row.via, path: routePath(slice, fromLat, fromLng, lat, lng) };
+  }).filter((row) => row.km > 0 && row.seconds > 0);
+}
+
+async function readRoutes(response: Response) {
+  const reader = response.body?.getReader();
+  if (!reader) return (await response.text()).slice(0, 800_000);
+  const decoder = new TextDecoder();
+  let text = "";
+  let bytes = 0;
+  const mark = /"([^"\\]{1,80})",\[(\d{4,8}),"[0-9,.]+ km"/g;
+  while (bytes < 800_000) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    bytes += value.byteLength;
+    text += decoder.decode(value, { stream: true });
+    mark.lastIndex = 0;
+    if ([...text.matchAll(mark)].length >= 3 && bytes > 160_000) {
+      let extra = 0;
+      while (extra < 140_000) {
+        const next = await reader.read();
+        if (next.done || !next.value) break;
+        extra += next.value.byteLength;
+        text += decoder.decode(next.value, { stream: true });
+      }
+      break;
+    }
+  }
+  await reader.cancel().catch(() => undefined);
+  return text;
+}
+
+async function googleDrive(fromLat: number, fromLng: number, lat: number, lng: number): Promise<Drive[] | null> {
+  const fromJaipur = haversineKm(fromLat, fromLng, JAIPUR.lat, JAIPUR.lng) < 1;
+  const pb =
+    `!${fromJaipur ? locationMessage("Jaipur, Rajasthan, India") : locationMessage(`${fromLat},${fromLng}`, fromLat, fromLng)}!` +
+    `${locationMessage(`${lat},${lng}`, lat, lng)}` +
+    "!6m11!2m4!5m1!6e2!20e3!39b1!20m5!1e0!2e3!5e2!6b1!8b1";
+  const url =
+    "https://www.google.com/maps/preview/directions?" +
+    new URLSearchParams({ authuser: "0", hl: "en", gl: "in", pb }).toString();
+  const response = await fetch(url, {
+    headers: {
+      Accept: "*/*",
+      "Accept-Language": "en-IN,en;q=0.9",
+      Referer: "https://www.google.com/maps/",
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    },
+    signal: AbortSignal.timeout(12000),
+  });
+  if (!response.ok) return null;
+  const routes = parseRoutes(await readRoutes(response), fromLat, fromLng, lat, lng);
+  return routes.length ? routes : null;
+}
+
+async function osrmSnap(fromLat: number, fromLng: number, lat: number, lng: number): Promise<Snap | null> {
+  const url =
+    "https://router.project-osrm.org/route/v1/driving/" +
+    `${fromLng},${fromLat};${lng},${lat}?overview=false`;
+  const response = await fetch(url, { signal: AbortSignal.timeout(12000) });
+  if (!response.ok) return null;
+  const data = (await response.json()) as {
+    code?: string;
+    waypoints?: { location?: [number, number]; distance?: number }[];
+  };
+  if (data.code !== "Ok" || !data.waypoints?.[1]?.location) return null;
+  const [snapLng, snapLat] = data.waypoints[1].location;
+  const gapKm = (data.waypoints[1].distance ?? 0) / 1000;
+  if (!Number.isFinite(snapLat) || !Number.isFinite(snapLng)) return null;
+  return { lat: snapLat, lng: snapLng, gapKm };
+}
+
+async function nearestReachableTown(fromLat: number, fromLng: number, lat: number, lng: number, gapKm: number) {
+  const { PLACES } = await import("@/data/places");
+  const ranked = PLACES.map((place) => ({
+    place,
+    km: haversineKm(lat, lng, place.lat, place.lng),
+  }))
+    .filter((row) => row.km > gapKm * 0.75)
+    .sort((a, b) => a.km - b.km)
+    .slice(0, 6);
+  for (const row of ranked) {
+    const snap = await osrmSnap(fromLat, fromLng, row.place.lat, row.place.lng);
+    if (snap && snap.gapKm < 8) {
+      return { lat: row.place.lat, lng: row.place.lng, name: row.place.name, gapKm: row.km };
+    }
+  }
+  return null;
+}
+
+async function roadShape(
+  fromLat: number,
+  fromLng: number,
+  lat: number,
+  lng: number,
+): Promise<[number, number][] | null> {
+  const url =
+    "https://router.project-osrm.org/route/v1/driving/" +
+    `${fromLng},${fromLat};${lng},${lat}?overview=full&geometries=geojson`;
+  const response = await fetch(url, { signal: AbortSignal.timeout(9000) });
+  if (!response.ok) return null;
+  const data = (await response.json()) as {
+    code?: string;
+    routes?: { geometry?: { coordinates?: [number, number][] } }[];
+  };
+  const coords = data.code === "Ok" ? data.routes?.[0]?.geometry?.coordinates : undefined;
+  if (!coords || coords.length < 2) return null;
+  const pts = coords
+    .map(([pointLng, pointLat]) => [Number(pointLat.toFixed(5)), Number(pointLng.toFixed(5))] as [number, number])
+    .filter((point) => point[0] >= 6 && point[0] <= 38 && point[1] >= 68 && point[1] <= 98);
+  if (pts.length < 2) return null;
+  const max = 480;
+  const slim =
+    pts.length <= max
+      ? pts
+      : Array.from({ length: max }, (_, index) => pts[Math.round((index * (pts.length - 1)) / (max - 1))]);
+  slim[0] = [Number(fromLat.toFixed(5)), Number(fromLng.toFixed(5))];
+  slim[slim.length - 1] = [Number(lat.toFixed(5)), Number(lng.toFixed(5))];
+  return slim;
+}
+
+async function shapeRoad(
+  road: GoogleRoad,
+  fromLat: number,
+  fromLng: number,
+  roadLat: number,
+  roadLng: number,
+  endLat: number,
+  endLng: number,
+) {
+  const shape = await roadShape(fromLat, fromLng, roadLat, roadLng);
+  if (!shape) return road;
+  const end: [number, number] = [Number(endLat.toFixed(5)), Number(endLng.toFixed(5))];
+  const last = shape[shape.length - 1];
+  if (Math.hypot(last[0] - end[0], last[1] - end[1]) > 0.004) shape.push(end);
+  else shape[shape.length - 1] = end;
+  const routes = road.routes.map((route, index) => (index === 0 ? { ...route, path: shape } : route));
+  return { ...road, path: shape, routes, shaped: true };
+}
+
+async function nearestTownName(lat: number, lng: number) {
+  const { PLACES } = await import("@/data/places");
+  let best: { name: string; km: number } | null = null;
+  for (const place of PLACES) {
+    const km = haversineKm(lat, lng, place.lat, place.lng);
+    if (km < 20 && (best === null || km < best.km)) best = { name: place.name, km };
+  }
+  return best?.name ?? null;
+}
+
+export const getGoogleRoad = createServerFn({ method: "POST" })
+  .validator((input: Input) => {
+    const ok = (lat: number, lng: number) => lat >= 6 && lat <= 38 && lng >= 68 && lng <= 98;
+    if (!input || typeof input.lat !== "number" || typeof input.lng !== "number" || !ok(input.lat, input.lng)) {
+      throw new Error("स्थान मान्य नहीं है");
+    }
+    if (
+      (input.fromLat !== undefined || input.fromLng !== undefined) &&
+      (typeof input.fromLat !== "number" || typeof input.fromLng !== "number" || !ok(input.fromLat, input.fromLng))
+    ) {
+      throw new Error("स्थान मान्य नहीं है");
+    }
+    return {
+      lat: input.lat,
+      lng: input.lng,
+      fromLat: input.fromLat,
+      fromLng: input.fromLng,
+      shape: input.shape === true,
+    };
+  })
+  .handler(async ({ data }): Promise<GoogleRoad | null> => {
+    const fromLat = data.fromLat ?? JAIPUR.lat;
+    const fromLng = data.fromLng ?? JAIPUR.lng;
+    const key = `${fromLat.toFixed(4)},${fromLng.toFixed(4)}>${data.lat.toFixed(4)},${data.lng.toFixed(4)}${data.shape ? ":s" : ""}`;
+    if (cache.has(key)) return cache.get(key) ?? null;
+
+    const lat = Number(data.lat.toFixed(5));
+    const lng = Number(data.lng.toFixed(5));
+    const routes = await googleDrive(fromLat, fromLng, lat, lng);
+    if (routes) {
+      const plain = { ...routes[0], gapKm: null, near: null, routes };
+      const road = data.shape ? await shapeRoad(plain, fromLat, fromLng, lat, lng, lat, lng) : plain;
+      cache.set(key, road);
+      return road;
+    }
+
+    const snap = await osrmSnap(fromLat, fromLng, lat, lng);
+    if (!snap || snap.gapKm < 3) {
+      cache.set(key, null);
+      return null;
+    }
+
+    let destLat = Number(snap.lat.toFixed(5));
+    let destLng = Number(snap.lng.toFixed(5));
+    let gapKm = Math.max(1, Math.round(snap.gapKm));
+    let near: string | null = null;
+
+    if (snap.gapKm >= 480) {
+      const town = await nearestReachableTown(fromLat, fromLng, lat, lng, snap.gapKm);
+      if (!town) {
+        cache.set(key, null);
+        return null;
+      }
+      destLat = Number(town.lat.toFixed(5));
+      destLng = Number(town.lng.toFixed(5));
+      gapKm = Math.max(1, Math.round(town.gapKm));
+      near = town.name;
+    } else {
+      near = await nearestTownName(snap.lat, snap.lng);
+    }
+
+    const fallback = await googleDrive(fromLat, fromLng, destLat, destLng);
+    if (!fallback) return null;
+    const plain = { ...fallback[0], gapKm, near, routes: fallback };
+    const road = data.shape
+      ? await shapeRoad(plain, fromLat, fromLng, destLat, destLng, lat, lng)
+      : plain;
+    cache.set(key, road);
+    return road;
+  });
