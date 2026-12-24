@@ -820,18 +820,34 @@ export function BharatMap() {
           if (detailZoom != null && zoom < detailZoom - 0.35) detailZoom = null;
           return detailZoom != null && zoom >= detailZoom - 0.2;
         };
-        let districtNamePoints: { name: string; at: [number, number] }[] = [];
+        let districtNamePoints: { name: string; en: string; at: [number, number] }[] = [];
         let districtTownIds = new Set<string>();
         let districtRows: { name: string; at: [number, number]; place: Place | null }[] = [];
         const linkDistricts = () => {
           const byName = new Map<string, Place[]>();
           for (const place of placesRef.current) {
+            if (place.id.startsWith("d:")) continue;
             const key = foldHi(place.name);
             const list = byName.get(key);
             if (list) list.push(place);
             else byName.set(key, [place]);
           }
+          const nearestState = (lat: number, lng: number) => {
+            let state = "";
+            let bestD = 4;
+            for (const item of placesRef.current) {
+              if (item.id.startsWith("d:")) continue;
+              const d = Math.hypot(item.lat - lat, item.lng - lng);
+              if (d < bestD) {
+                state = item.state;
+                bestD = d;
+              }
+            }
+            return state;
+          };
           const towns = new Set<string>();
+          const extras: Place[] = [];
+          const have = new Map(placesRef.current.map((place) => [place.id, place]));
           districtRows = districtNamePoints.map((row) => {
             const list = byName.get(foldHi(row.name)) ?? [];
             let place: Place | null = null;
@@ -843,10 +859,35 @@ export function BharatMap() {
                 bestD = d;
               }
             }
-            if (place) towns.add(place.id);
+            if (!place) {
+              const id = `d:${foldHi(row.name)}:${row.at[0].toFixed(1)}:${row.at[1].toFixed(1)}`;
+              place =
+                have.get(id) ??
+                ({
+                  id,
+                  name: row.name,
+                  en: row.en,
+                  lat: row.at[0],
+                  lng: row.at[1],
+                  km: Math.max(1, Math.round(haversineKm(JAIPUR.lat, JAIPUR.lng, row.at[0], row.at[1]))),
+                  pop: 0,
+                  tier: 3,
+                  kind: "शहर",
+                  state: nearestState(row.at[0], row.at[1]),
+                } satisfies Place);
+              if (!have.has(id)) {
+                extras.push(place);
+                have.set(id, place);
+              }
+            }
+            towns.add(place.id);
             return { name: row.name, at: row.at, place };
           });
           districtTownIds = towns;
+          if (extras.length) {
+            placesRef.current = placesRef.current.concat(extras);
+            setPlaces(placesRef.current);
+          }
         };
         const paintDistricts = (districts: GeoJSON.FeatureCollection) => {
           if (!map || cancelled) return;
@@ -874,11 +915,11 @@ export function BharatMap() {
           } as import("leaflet").GeoJSONOptions).addTo(districtLines);
 
           const namePane = map.createPane("districtNames");
-          namePane.style.zIndex = "420";
+          namePane.style.zIndex = "640";
           namePane.style.pointerEvents = "none";
           const districtLabels = L.layerGroup().addTo(map);
           const hindi = districtHi as Record<string, string>;
-          const districtPoints: { name: string; at: [number, number] }[] = [];
+          const districtPoints: { name: string; en: string; at: [number, number] }[] = [];
           const seenNear = new Set<string>();
           for (const feature of districts.features) {
             const english = String(feature.properties?.name ?? "");
@@ -888,7 +929,7 @@ export function BharatMap() {
             const key = `${foldHi(label)}:${at[0].toFixed(0)}:${at[1].toFixed(0)}`;
             if (seenNear.has(key)) continue;
             seenNear.add(key);
-            districtPoints.push({ name: label, at });
+            districtPoints.push({ name: label, en: english, at });
           }
           districtNamePoints = districtPoints;
           districtRows = districtPoints.map((row) => ({ name: row.name, at: row.at, place: null }));
@@ -904,17 +945,12 @@ export function BharatMap() {
             if (!show) return;
             const bounds = map.getBounds().pad(0.2);
             const zoom = map.getZoom();
-            const tierMax = zoom < 5.7 ? 1 : zoom < 7.3 ? 2 : zoom < 8.8 ? 3 : zoom < 10.2 ? 4 : 5;
             const size = zoom >= 9.2 ? "is-lg" : zoom >= 7.4 ? "is-md" : "";
             for (const row of districtRows) {
               if (!bounds.contains(row.at) && !(row.place && bounds.contains([row.place.lat, row.place.lng]))) {
                 continue;
               }
               const hit = row.place;
-              const ownLabel =
-                hit &&
-                (hit.tier <= tierMax || hit.kind === "शहर" || hit.kind === "राजधानी" || isCapital(hit));
-              if (ownLabel) continue;
               const icon = L.divIcon({
                 className: hit ? "place-pin district-hit" : "place-pin",
                 html: hit
@@ -928,9 +964,21 @@ export function BharatMap() {
                 interactive: Boolean(hit),
                 keyboard: false,
                 pane: "districtNames",
+                zIndexOffset: 500,
               });
-              if (hit) marker.on("click", () => chooseRef.current(hit));
               marker.addTo(districtLabels);
+              if (hit) {
+                const open = () => chooseRef.current(hit);
+                marker.on("click", open);
+                const button = marker.getElement()?.querySelector("button");
+                if (button) {
+                  L.DomEvent.disableClickPropagation(button);
+                  L.DomEvent.on(button, "click", (event: Event) => {
+                    L.DomEvent.stop(event);
+                    open();
+                  });
+                }
+              }
             }
           };
           districtPaintRef.current = () => {
@@ -1025,6 +1073,7 @@ export function BharatMap() {
           const want = new Set<string>();
           for (const place of placesRef.current) {
             const pinned = marked(place.id) || (place.km === 0 && place.name === "जयपुर");
+            if (!pinned && place.id.startsWith("d:")) continue;
             if (place.kind === "धार्मिक") {
               if (!pinned && !showSacred) continue;
               if (!pinned && place.tier > sacredTier) continue;
@@ -1114,6 +1163,7 @@ export function BharatMap() {
             if (point.x < -20 || point.y < -20 || point.x > size.x + 20 || point.y > size.y + 20) {
               continue;
             }
+            if (!marked(place.id) && close && districtTownIds.has(place.id)) continue;
             const capital = isCapital(place);
             const forced = marked(place.id) || (place.km === 0 && place.name === "जयपुर") || capital;
             const nameKey = foldHi(place.name);
