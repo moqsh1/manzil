@@ -9,6 +9,17 @@ const leafletPromise = typeof window === "undefined" ? null : import("leaflet");
 const outlinePromise = import("@/data/india-outline.json");
 
 const JAIPUR = { lat: 26.9124, lng: 75.7873 };
+const DEFAULT_HOME = "g1269515";
+const HOME_KEY = "manzil-home";
+
+function readHomeId() {
+  if (typeof window === "undefined") return DEFAULT_HOME;
+  try {
+    return localStorage.getItem(HOME_KEY) || DEFAULT_HOME;
+  } catch {
+    return DEFAULT_HOME;
+  }
+}
 
 const DIRS = [
   "उत्तर",
@@ -293,9 +304,8 @@ function stopsAlong(path: [number, number][], places: Place[], dest: Place, orig
     seen.add(row.place.id);
     rows.push({ place: row.place, at: row.at });
   }
-  if (rows[0]?.place.id !== (origin?.id ?? "जयपुर")) {
-    const start =
-      origin ?? places.find((place) => place.km === 0 && place.name === "जयपुर") ?? null;
+  if (rows[0]?.place.id !== (origin?.id ?? "")) {
+    const start = origin ?? places.find((place) => place.km === 0) ?? null;
     if (start && rows[0]?.place.id !== start.id) rows.unshift({ place: start, at: 0 });
   }
   const destAt = rows.findIndex((row) => row.place.id === dest.id);
@@ -374,6 +384,16 @@ function matchScore(place: Place, query: string, lower: string) {
   return 9;
 }
 
+function withOriginKm(list: Place[], origin: { id: string; lat: number; lng: number }) {
+  return list.map((place) => {
+    const km =
+      place.id === origin.id
+        ? 0
+        : Math.max(1, Math.round(haversineKm(origin.lat, origin.lng, place.lat, place.lng)));
+    return place.km === km ? place : { ...place, km };
+  });
+}
+
 export function BharatMap() {
   const hostRef = useRef<HTMLDivElement>(null);
   const mapApi = useRef<{
@@ -397,7 +417,14 @@ export function BharatMap() {
   const [filter, setFilter] = useState<Filter>("सभी");
   const [limit, setLimit] = useState(40);
   const [places, setPlaces] = useState<Place[]>([]);
+  const [homeId, setHomeId] = useState(readHomeId);
+  const [homeOpen, setHomeOpen] = useState(false);
+  const [homeQuery, setHomeQuery] = useState("");
   const placesRef = useRef<Place[]>([]);
+  const rawRef = useRef<Place[]>([]);
+  const homeRef = useRef<{ id: string; lat: number; lng: number; name: string } | null>(null);
+  const homeIdRef = useRef(homeId);
+  homeIdRef.current = homeId;
   const sacredModeRef = useRef(false);
   sacredModeRef.current = sacredMode;
   const syncRef = useRef<(() => void) | null>(null);
@@ -413,13 +440,22 @@ export function BharatMap() {
 
   const selected = places.find((place) => place.id === selectedId) ?? null;
   const fromPlace = places.find((place) => place.id === fromId) ?? null;
+  const home = useMemo(
+    () => places.find((place) => place.id === homeId) ?? places.find((place) => place.km === 0) ?? null,
+    [places, homeId],
+  );
   const straightKm = selected
     ? fromPlace
       ? Math.max(1, Math.round(haversineKm(fromPlace.lat, fromPlace.lng, selected.lat, selected.lng)))
       : selected.km
     : 0;
   const aim = selected
-    ? bearingBetween(fromPlace?.lat ?? JAIPUR.lat, fromPlace?.lng ?? JAIPUR.lng, selected.lat, selected.lng)
+    ? bearingBetween(
+        fromPlace?.lat ?? home?.lat ?? JAIPUR.lat,
+        fromPlace?.lng ?? home?.lng ?? JAIPUR.lng,
+        selected.lat,
+        selected.lng,
+      )
     : 0;
   const active = useMemo(() => {
     if (typeof road !== "object") return road;
@@ -436,8 +472,21 @@ export function BharatMap() {
     void Promise.all([import("@/data/places"), import("@/data/sacred")]).then(([mod, sacred]) => {
       if (cancelled) return;
       const all = mod.PLACES.concat(sacred.SACRED);
-      placesRef.current = all;
-      setPlaces(all);
+      rawRef.current = all;
+      const origin =
+        all.find((place) => place.id === homeIdRef.current) ??
+        all.find((place) => place.id === DEFAULT_HOME) ??
+        null;
+      if (origin) {
+        homeRef.current = { id: origin.id, lat: origin.lat, lng: origin.lng, name: origin.name };
+        if (origin.id !== homeIdRef.current) setHomeId(origin.id);
+        const next = withOriginKm(all, origin);
+        placesRef.current = next;
+        setPlaces(next);
+      } else {
+        placesRef.current = all;
+        setPlaces(all);
+      }
       syncRef.current?.();
       districtPaintRef.current?.();
     });
@@ -451,11 +500,12 @@ export function BharatMap() {
   }, [sacredMode]);
 
   useEffect(() => {
-    if (!selected || (!fromPlace && selected.km === 0) || (fromPlace && fromPlace.id === selected.id)) {
+    const origin = pairMode ? fromPlace : home;
+    if (!selected || !origin || origin.id === selected.id) {
       setRoad("idle");
       return;
     }
-    const key = fromPlace ? `${fromPlace.id}>${selected.id}` : selected.id;
+    const key = `${origin.id}>${selected.id}`;
     const cached = roadCache.current.get(key);
     if (cached === "none" || (cached && cached.shaped)) {
       setRoad(cached);
@@ -468,8 +518,8 @@ export function BharatMap() {
       data: {
         lat: selected.lat,
         lng: selected.lng,
-        fromLat: fromPlace?.lat,
-        fromLng: fromPlace?.lng,
+        fromLat: origin.lat,
+        fromLng: origin.lng,
         shape: true,
       },
     })
@@ -484,7 +534,7 @@ export function BharatMap() {
     return () => {
       controller.cancelled = true;
     };
-  }, [selected, fromPlace]);
+  }, [selected, fromPlace, home, pairMode]);
 
   useEffect(() => {
     const pairTrip = Boolean(pairMode && fromPlace && selected && fromPlace.id !== selected.id);
@@ -507,8 +557,7 @@ export function BharatMap() {
 
   useEffect(() => {
     if (typeof active !== "object" || stops.length < 2 || routePick > 0) return;
-    const origin =
-      fromPlace ?? places.find((place) => place.km === 0 && place.name === "जयपुर") ?? null;
+    const origin = fromPlace ?? home ?? places.find((place) => place.km === 0) ?? null;
     if (!origin) return;
     let cancelled = false;
     const known: Record<string, { km: number; seconds: number }> = {
@@ -550,7 +599,7 @@ export function BharatMap() {
     return () => {
       cancelled = true;
     };
-  }, [stops, fromPlace, selected, active, places]);
+  }, [stops, fromPlace, selected, active, places, home]);
 
   const results = useMemo(() => {
     const trimmed = query.trim();
@@ -564,13 +613,21 @@ export function BharatMap() {
   }, [query, places]);
 
   const listed = useMemo(() => {
-    if (filter === "शहर") return places.filter((place) => place.kind === "शहर");
-    if (filter === "कस्बे") return places.filter((place) => place.kind === "कस्बा");
-    if (filter === "राजधानी") return places.filter((place) => place.kind === "राजधानी");
-    if (filter === "तहसील") return places.filter((place) => place.kind === "तहसील");
-    if (filter === "गाँव") return places.filter((place) => place.kind === "गाँव");
-    if (filter === "धार्मिक") return places.filter((place) => place.kind === "धार्मिक");
-    return places.filter((place) => place.kind !== "तहसील" && place.kind !== "गाँव");
+    const rows =
+      filter === "शहर"
+        ? places.filter((place) => place.kind === "शहर")
+        : filter === "कस्बे"
+          ? places.filter((place) => place.kind === "कस्बा")
+          : filter === "राजधानी"
+            ? places.filter((place) => place.kind === "राजधानी")
+            : filter === "तहसील"
+              ? places.filter((place) => place.kind === "तहसील")
+              : filter === "गाँव"
+                ? places.filter((place) => place.kind === "गाँव")
+                : filter === "धार्मिक"
+                  ? places.filter((place) => place.kind === "धार्मिक")
+                  : places.filter((place) => place.kind !== "तहसील" && place.kind !== "गाँव");
+    return rows.slice().sort((a, b) => a.km - b.km || a.name.localeCompare(b.name, "hi"));
   }, [filter, places]);
 
   function searchPlaces(text: string) {
@@ -643,6 +700,39 @@ export function BharatMap() {
     mapApi.current?.select(place.id, from);
   }
   chooseRef.current = choose;
+
+  function setHome(place: Place) {
+    const origin = { id: place.id, lat: place.lat, lng: place.lng, name: place.name };
+    homeRef.current = origin;
+    homeIdRef.current = place.id;
+    setHomeId(place.id);
+    try {
+      localStorage.setItem(HOME_KEY, place.id);
+    } catch {
+      /* private mode */
+    }
+    const base = rawRef.current.length ? rawRef.current : placesRef.current;
+    const next = withOriginKm(base, origin);
+    rawRef.current = base;
+    placesRef.current = next;
+    setPlaces(next);
+    setHomeOpen(false);
+    setHomeQuery("");
+    setPairMode(false);
+    fromIdRef.current = null;
+    selectedIdRef.current = place.id;
+    setFromId(null);
+    setSelectedId(place.id);
+    setSheetOpen(true);
+    setListOpen(false);
+    setRoad("idle");
+    roadPathRef.current = null;
+    setEndOpen(null);
+    setEndQuery({ from: "", to: "" });
+    mapApi.current?.select(place.id, null);
+    mapApi.current?.fly(place.lat, place.lng);
+    syncRef.current?.();
+  }
 
   function useJaipur() {
     setPairMode(false);
@@ -869,7 +959,17 @@ export function BharatMap() {
                   en: row.en,
                   lat: row.at[0],
                   lng: row.at[1],
-                  km: Math.max(1, Math.round(haversineKm(JAIPUR.lat, JAIPUR.lng, row.at[0], row.at[1]))),
+                  km: Math.max(
+                    1,
+                    Math.round(
+                      haversineKm(
+                        homeRef.current?.lat ?? JAIPUR.lat,
+                        homeRef.current?.lng ?? JAIPUR.lng,
+                        row.at[0],
+                        row.at[1],
+                      ),
+                    ),
+                  ),
                   pop: 0,
                   tier: 3,
                   kind: "शहर",
@@ -885,8 +985,12 @@ export function BharatMap() {
           });
           districtTownIds = towns;
           if (extras.length) {
-            placesRef.current = placesRef.current.concat(extras);
-            setPlaces(placesRef.current);
+            const base = rawRef.current.length ? rawRef.current : placesRef.current;
+            rawRef.current = base.concat(extras);
+            const origin = homeRef.current;
+            const next = origin ? withOriginKm(rawRef.current, origin) : rawRef.current;
+            placesRef.current = next;
+            setPlaces(next);
           }
         };
         const paintDistricts = (districts: GeoJSON.FeatureCollection) => {
@@ -1010,7 +1114,7 @@ export function BharatMap() {
 
         const styleFor = (place: Place) => {
           const on = marked(place.id);
-          const jaipur = place.km === 0 && place.name === "जयपुर";
+          const jaipur = place.km === 0;
           const capital = isCapital(place);
           return {
             radius: on || jaipur ? 8 : capital || place.tier === 1 ? 7 : 6,
@@ -1072,7 +1176,7 @@ export function BharatMap() {
           const bounds = map.getBounds().pad(0.3);
           const want = new Set<string>();
           for (const place of placesRef.current) {
-            const pinned = marked(place.id) || (place.km === 0 && place.name === "जयपुर");
+            const pinned = marked(place.id) || (place.km === 0);
             if (!pinned && place.id.startsWith("d:")) continue;
             if (place.kind === "धार्मिक") {
               if (!pinned && !showSacred) continue;
@@ -1104,7 +1208,7 @@ export function BharatMap() {
           const size = map.getSize();
           const ranked = placesRef.current.filter((place) => {
             if (marked(place.id)) return true;
-            if (place.km === 0 && place.name === "जयपुर") return true;
+            if (place.km === 0) return true;
             if (!bounds.contains([place.lat, place.lng])) return false;
             if (place.kind === "धार्मिक") {
               return showSacred && place.tier <= sacredTier;
@@ -1165,7 +1269,7 @@ export function BharatMap() {
             }
             if (!marked(place.id) && close && districtTownIds.has(place.id)) continue;
             const capital = isCapital(place);
-            const forced = marked(place.id) || (place.km === 0 && place.name === "जयपुर") || capital;
+            const forced = marked(place.id) || (place.km === 0) || capital;
             const nameKey = foldHi(place.name);
             if (
               !marked(place.id) &&
@@ -1390,11 +1494,11 @@ export function BharatMap() {
             type="button"
             onClick={useJaipur}
             className={
-              "shrink-0 rounded-full border px-3 py-2 text-sm font-semibold shadow-sm " +
+              "min-w-0 max-w-[48%] truncate rounded-full border px-3 py-2 text-sm font-semibold shadow-sm " +
               (!pairMode ? "border-jaipur bg-jaipur text-paper" : "border-jaipur bg-paper-2 text-jaipur")
             }
           >
-            जयपुर से दूरी
+            {home?.name ?? "जयपुर"} से दूरी
           </button>
           <button
             type="button"
@@ -1532,7 +1636,67 @@ export function BharatMap() {
           >
             धार्मिक स्थल
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              setHomeOpen((open) => !open);
+              setHomeQuery("");
+              setListOpen(false);
+              setSheetOpen(false);
+            }}
+            className={
+              "inline-flex h-11 max-w-[11rem] items-center truncate rounded-full border px-3 text-sm font-semibold shadow-sm " +
+              (homeOpen
+                ? "border-[#146b2e] bg-[#146b2e] text-white"
+                : "border-line bg-paper-2 text-ink")
+            }
+          >
+            डिफ़ॉल्ट: {home?.name ?? "जयपुर"}
+          </button>
         </div>
+        {homeOpen ? (
+          <div className="relative mx-auto mt-2 max-w-3xl">
+            <input
+              value={homeQuery}
+              onChange={(event) => setHomeQuery(event.target.value)}
+              onKeyDown={(event) => {
+                const hits = searchPlaces(homeQuery);
+                if (event.key === "Enter" && hits[0]) setHome(hits[0]);
+                if (event.key === "Escape") setHomeOpen(false);
+              }}
+              placeholder="डिफ़ॉल्ट जगह लिखें"
+              autoComplete="off"
+              enterKeyHint="search"
+              className="h-11 w-full rounded-full border border-line bg-white px-4 text-base text-ink shadow-sm outline-none placeholder:text-muted focus-visible:border-[#146b2e]"
+            />
+            {homeQuery.trim() ? (
+              <ul className="absolute inset-x-0 top-12 z-40 max-h-64 overflow-auto rounded-2xl border border-line bg-white py-1 shadow-lg">
+                {searchPlaces(homeQuery).length > 0 ? (
+                  searchPlaces(homeQuery).map((place) => (
+                    <li key={place.id}>
+                      <button
+                        type="button"
+                        onClick={() => setHome(place)}
+                        className="flex min-h-11 w-full flex-col justify-center px-3 py-1.5 text-left hover:bg-paper"
+                      >
+                        <span className="truncate font-medium">{place.name}</span>
+                        <span className="truncate text-xs text-muted">
+                          {place.state} · {place.kind}
+                        </span>
+                      </button>
+                    </li>
+                  ))
+                ) : (
+                  <li className="px-3 py-2 text-sm text-muted">यह नाम नहीं मिला</li>
+                )}
+              </ul>
+            ) : (
+              <p className="mt-1 px-2 text-xs text-muted">
+                जो जगह चुनेंगे, हर टैप की दूरी उसी से नापी जाएगी। अभी {home?.name ?? "जयपुर"} है।
+              </p>
+            )}
+          </div>
+        ) : null}
       </header>
 
       {failed ? (
@@ -1560,10 +1724,19 @@ export function BharatMap() {
                 <p className="mt-1 text-sm text-muted">
                   {fromPlace
                     ? `${fromPlace.state} से ${selected.state}`
-                    : `${selected.state} · ${selected.kind}`}
+                    : `${home && selected.id !== home.id ? `${home.name} से · ` : ""}${selected.state} · ${selected.kind}`}
                   {!fromPlace ? <span className="text-muted"> · {selected.en}</span> : null}
                 </p>
                 {selected.note ? <p className="mt-1 text-sm font-medium text-jaipur">{selected.note}</p> : null}
+                {!fromPlace && selected.km !== 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => setHome(selected)}
+                    className="mt-2 text-sm font-semibold text-[#146b2e]"
+                  >
+                    इसे डिफ़ॉल्ट जगह बनाएँ
+                  </button>
+                ) : null}
               </div>
               <button
                 type="button"
@@ -1578,7 +1751,7 @@ export function BharatMap() {
 
             {selected.km === 0 && !fromPlace ? (
               <p className="mt-4 px-4 font-display text-2xl leading-snug text-ink">
-                यह जयपुर है। यहीं से हर जगह की दूरी नापी जा रही है।
+                यह {selected.name} है। यहीं से हर जगह की दूरी नापी जा रही है।
               </p>
             ) : (
               <div className="flex min-h-0 flex-1 flex-col">
@@ -1772,7 +1945,7 @@ export function BharatMap() {
           <div className="flex items-center justify-between gap-3 px-4 pt-4 pb-2">
             <div>
               <h2 className="font-display text-2xl leading-none">नज़दीकी जगहें</h2>
-              <p className="mt-1 text-xs text-muted">जयपुर से दूरी के क्रम में</p>
+              <p className="mt-1 text-xs text-muted">{home?.name ?? "जयपुर"} से दूरी के क्रम में</p>
             </div>
             <button
               type="button"

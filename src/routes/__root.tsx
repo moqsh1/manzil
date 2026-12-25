@@ -13,7 +13,7 @@ export const Route = createRootRoute({
       { title: APP_NAME },
       {
         name: "description",
-        content: "भारत के शहर और कस्बे छुएँ — जयपुर से सीधी दूरी तुरंत देखें।",
+        content: "भारत के शहर और कस्बे छुएँ — अपनी डिफ़ॉल्ट जगह से दूरी तुरंत देखें।",
       },
       { name: "theme-color", content: "#F3EEE4" },
     ],
