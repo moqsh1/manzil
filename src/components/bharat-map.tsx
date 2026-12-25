@@ -130,6 +130,15 @@ const STATE_HI: Record<string, string> = {
   Ladakh: "लद्दाख",
 };
 
+const STATE_EN: Record<string, string> = Object.fromEntries(
+  Object.entries(STATE_HI).map(([english, hindi]) => [hindi, english]),
+);
+
+function placeQuery(place: { en: string; state: string }) {
+  const state = STATE_EN[place.state];
+  return state ? `${place.en}, ${state}, India` : `${place.en}, India`;
+}
+
 function stateFill(name: string) {
   return (
     STATE_COLOR[name] ??
@@ -520,6 +529,7 @@ export function BharatMap() {
         lng: selected.lng,
         fromLat: origin.lat,
         fromLng: origin.lng,
+        fromName: placeQuery(origin),
         shape: true,
       },
     })
@@ -576,7 +586,13 @@ export function BharatMap() {
         if (cached) return [place.id, { km: cached.km, seconds: cached.seconds }] as const;
         try {
           const result = await getGoogleRoad({
-            data: { lat: place.lat, lng: place.lng, fromLat: origin.lat, fromLng: origin.lng },
+            data: {
+              lat: place.lat,
+              lng: place.lng,
+              fromLat: origin.lat,
+              fromLng: origin.lng,
+              fromName: placeQuery(origin),
+            },
           });
           if (result) {
             const prev = roadCache.current.get(key);
@@ -1931,9 +1947,11 @@ export function BharatMap() {
             )}
             <p className="mt-3 shrink-0 px-4 pb-4 text-xs leading-relaxed text-muted">
               {typeof active === "object"
-                ? active.gapKm
-                  ? "नज़दीकी सड़क तक की दूरी गूगल मैप से है। आखिरी हिस्सा सड़क नहीं है।"
-                  : "सड़क की दूरी गूगल मैप से है। कोष्ठक में शुरुआत से दूरी है, अगली पंक्ति में अगले पड़ाव तक।"
+                ? active.fallback
+                  ? "सड़क की दूरी और समय रास्ते के नक्शे से हैं।"
+                  : active.gapKm
+                    ? "नज़दीकी सड़क तक की दूरी गूगल मैप से है। आखिरी हिस्सा सड़क नहीं है।"
+                    : "सड़क की दूरी गूगल मैप से है। कोष्ठक में शुरुआत से दूरी है, अगली पंक्ति में अगले पड़ाव तक।"
                 : "सीधी दूरी हवा के रास्ते की है। सड़क की दूरी अभी आ रही है।"}
             </p>
           </div>

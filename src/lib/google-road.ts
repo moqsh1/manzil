@@ -9,9 +9,10 @@ export type GoogleRoad = {
   path: [number, number][];
   routes: { km: number; seconds: number; via: string; path: [number, number][] }[];
   shaped?: boolean;
+  fallback?: boolean;
 };
 
-type Input = { lat: number; lng: number; fromLat?: number; fromLng?: number; shape?: boolean };
+type Input = { lat: number; lng: number; fromLat?: number; fromLng?: number; fromName?: string; shape?: boolean };
 type Drive = { km: number; seconds: number; via: string; path: [number, number][] };
 type Snap = { lat: number; lng: number; gapKm: number };
 
@@ -129,10 +130,21 @@ async function readRoutes(response: Response) {
   return text;
 }
 
-async function googleDrive(fromLat: number, fromLng: number, lat: number, lng: number): Promise<Drive[] | null> {
-  const fromJaipur = haversineKm(fromLat, fromLng, JAIPUR.lat, JAIPUR.lng) < 1;
+async function googleDrive(
+  fromLat: number,
+  fromLng: number,
+  lat: number,
+  lng: number,
+  fromName?: string,
+): Promise<Drive[] | null> {
+  const named =
+    fromName?.trim() ||
+    (haversineKm(fromLat, fromLng, JAIPUR.lat, JAIPUR.lng) < 1 ? "Jaipur, Rajasthan, India" : "");
+  const fromMsg = named
+    ? locationMessage(named)
+    : locationMessage(`${fromLat},${fromLng}`, fromLat, fromLng);
   const pb =
-    `!${fromJaipur ? locationMessage("Jaipur, Rajasthan, India") : locationMessage(`${fromLat},${fromLng}`, fromLat, fromLng)}!` +
+    `!${fromMsg}!` +
     `${locationMessage(`${lat},${lng}`, lat, lng)}` +
     "!6m11!2m4!5m1!6e2!20e3!39b1!20m5!1e0!2e3!5e2!6b1!8b1";
   const url =
@@ -238,6 +250,39 @@ async function shapeRoad(
   return { ...road, path: shape, routes, shaped: true };
 }
 
+async function osrmDrive(fromLat: number, fromLng: number, lat: number, lng: number): Promise<Drive | null> {
+  const url =
+    "https://router.project-osrm.org/route/v1/driving/" +
+    `${fromLng},${fromLat};${lng},${lat}?overview=full&geometries=geojson`;
+  const response = await fetch(url, { signal: AbortSignal.timeout(12000) });
+  if (!response.ok) return null;
+  const data = (await response.json()) as {
+    code?: string;
+    routes?: { distance?: number; duration?: number; geometry?: { coordinates?: [number, number][] } }[];
+  };
+  const route = data.code === "Ok" ? data.routes?.[0] : undefined;
+  if (!route?.distance || !route.duration) return null;
+  const coords = route.geometry?.coordinates;
+  if (!coords || coords.length < 2) return null;
+  const pts = coords
+    .map(([pointLng, pointLat]) => [Number(pointLat.toFixed(5)), Number(pointLng.toFixed(5))] as [number, number])
+    .filter((point) => point[0] >= 6 && point[0] <= 38 && point[1] >= 68 && point[1] <= 98);
+  if (pts.length < 2) return null;
+  const max = 480;
+  const path =
+    pts.length <= max
+      ? pts
+      : Array.from({ length: max }, (_, index) => pts[Math.round((index * (pts.length - 1)) / (max - 1))]);
+  path[0] = [Number(fromLat.toFixed(5)), Number(fromLng.toFixed(5))];
+  path[path.length - 1] = [Number(lat.toFixed(5)), Number(lng.toFixed(5))];
+  return {
+    km: Math.max(1, Math.round(route.distance / 1000)),
+    seconds: Math.max(60, Math.round(route.duration)),
+    via: "",
+    path,
+  };
+}
+
 async function nearestTownName(lat: number, lng: number) {
   const { PLACES } = await import("@/data/places");
   let best: { name: string; km: number } | null = null;
@@ -265,18 +310,20 @@ export const getGoogleRoad = createServerFn({ method: "POST" })
       lng: input.lng,
       fromLat: input.fromLat,
       fromLng: input.fromLng,
+      fromName: typeof input.fromName === "string" ? input.fromName.slice(0, 140) : undefined,
       shape: input.shape === true,
     };
   })
   .handler(async ({ data }): Promise<GoogleRoad | null> => {
     const fromLat = data.fromLat ?? JAIPUR.lat;
     const fromLng = data.fromLng ?? JAIPUR.lng;
-    const key = `${fromLat.toFixed(4)},${fromLng.toFixed(4)}>${data.lat.toFixed(4)},${data.lng.toFixed(4)}${data.shape ? ":s" : ""}`;
-    if (cache.has(key)) return cache.get(key) ?? null;
+    const key = `${data.fromName ?? ""}|${fromLat.toFixed(4)},${fromLng.toFixed(4)}>${data.lat.toFixed(4)},${data.lng.toFixed(4)}${data.shape ? ":s" : ""}`;
+    const saved = cache.get(key);
+    if (saved) return saved;
 
     const lat = Number(data.lat.toFixed(5));
     const lng = Number(data.lng.toFixed(5));
-    const routes = await googleDrive(fromLat, fromLng, lat, lng);
+    const routes = await googleDrive(fromLat, fromLng, lat, lng, data.fromName);
     if (routes) {
       const plain = { ...routes[0], gapKm: null, near: null, routes };
       const road = data.shape ? await shapeRoad(plain, fromLat, fromLng, lat, lng, lat, lng) : plain;
@@ -284,11 +331,15 @@ export const getGoogleRoad = createServerFn({ method: "POST" })
       return road;
     }
 
-    const snap = await osrmSnap(fromLat, fromLng, lat, lng);
-    if (!snap || snap.gapKm < 3) {
-      cache.set(key, null);
-      return null;
+    const backup = await osrmDrive(fromLat, fromLng, lat, lng);
+    if (backup) {
+      const road = { ...backup, gapKm: null, near: null, routes: [backup], shaped: backup.path.length > 2, fallback: true };
+      cache.set(key, road);
+      return road;
     }
+
+    const snap = await osrmSnap(fromLat, fromLng, lat, lng);
+    if (!snap || snap.gapKm < 3) return null;
 
     let destLat = Number(snap.lat.toFixed(5));
     let destLng = Number(snap.lng.toFixed(5));
@@ -297,10 +348,7 @@ export const getGoogleRoad = createServerFn({ method: "POST" })
 
     if (snap.gapKm >= 480) {
       const town = await nearestReachableTown(fromLat, fromLng, lat, lng, snap.gapKm);
-      if (!town) {
-        cache.set(key, null);
-        return null;
-      }
+      if (!town) return null;
       destLat = Number(town.lat.toFixed(5));
       destLng = Number(town.lng.toFixed(5));
       gapKm = Math.max(1, Math.round(town.gapKm));
@@ -309,7 +357,7 @@ export const getGoogleRoad = createServerFn({ method: "POST" })
       near = await nearestTownName(snap.lat, snap.lng);
     }
 
-    const fallback = await googleDrive(fromLat, fromLng, destLat, destLng);
+    const fallback = await googleDrive(fromLat, fromLng, destLat, destLng, data.fromName);
     if (!fallback) return null;
     const plain = { ...fallback[0], gapKm, near, routes: fallback };
     const road = data.shape
