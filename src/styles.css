@@ -26,6 +26,10 @@
     overflow: hidden;
     background: var(--color-paper);
     color: var(--color-ink);
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    touch-action: manipulation;
   }
 
   button,

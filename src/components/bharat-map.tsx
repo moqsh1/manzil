@@ -476,6 +476,21 @@ export function BharatMap() {
   }, [road, routePick]);
 
   useEffect(() => {
+    const pin = () => {
+      if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
+    };
+    const view = window.visualViewport;
+    view?.addEventListener("scroll", pin);
+    view?.addEventListener("resize", pin);
+    window.addEventListener("scroll", pin, { passive: true });
+    return () => {
+      view?.removeEventListener("scroll", pin);
+      view?.removeEventListener("resize", pin);
+      window.removeEventListener("scroll", pin);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!ready) return;
     let cancelled = false;
     void Promise.all([import("@/data/places"), import("@/data/sacred")]).then(([mod, sacred]) => {
@@ -1434,7 +1449,7 @@ export function BharatMap() {
         </div>
       ) : null}
 
-      <header className="absolute inset-x-0 top-0 z-30 px-2 pt-3">
+      <header className="fixed inset-x-0 top-0 z-30 px-2 pt-3">
         <div className="mx-auto flex max-w-3xl items-center gap-1.5">
           <div className="w-[4.35rem] shrink-0 rounded-xl border border-line bg-white px-1.5 py-1 shadow-sm">
             <p className="inline-block rounded-md bg-[#146b2e] px-1.5 py-1 font-display text-lg font-bold leading-none text-white">
@@ -1471,7 +1486,7 @@ export function BharatMap() {
                 autoComplete="off"
                 enterKeyHint="search"
                 className={
-                  "h-11 w-full rounded-full border border-line bg-paper-2 pl-8 text-[13px] text-ink shadow-sm outline-none placeholder:text-[12.5px] placeholder:text-muted focus-visible:border-jaipur " +
+                  "h-11 w-full rounded-full border border-line bg-paper-2 pl-8 text-base text-ink shadow-sm outline-none placeholder:text-sm placeholder:text-muted focus-visible:border-jaipur " +
                   (query ? "pr-9" : "pr-2")
                 }
               />
