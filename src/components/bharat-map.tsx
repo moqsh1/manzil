@@ -1178,6 +1178,9 @@ export function BharatMap() {
           if (!map) return;
           const zoom = map.getZoom();
           const close = namesOpen();
+          const majorZoom = zoom >= indiaZoom + 1.6;
+          const majorCity = (place: Place) =>
+            place.tier <= 1 && (place.kind === "शहर" || place.kind === "राजधानी");
           const tierMax = zoom < 5.7 ? 1 : zoom < 7.3 ? 2 : zoom < 8.8 ? 3 : zoom < 10.2 ? 4 : 5;
           const showSacred = sacredModeRef.current || close;
           const sacredTier = sacredModeRef.current
@@ -1199,7 +1202,7 @@ export function BharatMap() {
               if (!pinned && place.tier > sacredTier) continue;
             } else if (sacredModeRef.current) {
               if (!pinned && !mainCity(place)) continue;
-            } else if (!pinned && !close && !isCapital(place)) continue;
+            } else if (!pinned && !close && !isCapital(place) && !(majorZoom && majorCity(place))) continue;
             else if (!pinned && close && place.tier > tierMax && !districtTownIds.has(place.id)) continue;
             if (!bounds.contains([place.lat, place.lng])) continue;
             want.add(place.id);
@@ -1230,7 +1233,7 @@ export function BharatMap() {
               return showSacred && place.tier <= sacredTier;
             }
             if (sacredModeRef.current) return mainCity(place);
-            if (!close) return isCapital(place);
+            if (!close) return isCapital(place) || (majorZoom && majorCity(place));
             return place.tier <= tierMax;
           }).sort((a, b) => {
             const pin = (place: Place) =>
@@ -1431,19 +1434,27 @@ export function BharatMap() {
         </div>
       ) : null}
 
-      <header className="absolute inset-x-0 top-0 z-30 px-3 pt-3">
-        <div className="mx-auto flex max-w-3xl items-center gap-2">
-          <div className="shrink-0 rounded-xl border border-line bg-white px-2 py-1.5 shadow-sm">
-            <p className="inline-block rounded-lg bg-[#146b2e] px-2 py-1 font-display text-xl font-bold leading-none text-white">
+      <header className="absolute inset-x-0 top-0 z-30 px-2 pt-3">
+        <div className="mx-auto flex max-w-3xl items-center gap-1.5">
+          <div className="w-[4.35rem] shrink-0 rounded-xl border border-line bg-white px-1.5 py-1 shadow-sm">
+            <p className="inline-block rounded-md bg-[#146b2e] px-1.5 py-1 font-display text-lg font-bold leading-none text-white">
               मंज़िल
             </p>
-            <p className="mt-1 px-0.5 text-xs font-semibold text-ink">दूरी और रास्ता</p>
+            <p className="mt-1 text-[10px] font-semibold leading-tight text-ink">दूरी और रास्ता</p>
           </div>
+          <button
+            type="button"
+            onClick={useJaipur}
+            className="inline-flex h-11 w-[4.6rem] shrink-0 flex-col items-center justify-center rounded-full border border-jaipur bg-jaipur px-1.5 leading-none text-paper shadow-sm"
+          >
+            <span className="max-w-full truncate text-[13px] font-semibold">{home?.name ?? "जयपुर"}</span>
+            <span className="mt-0.5 text-[10px] font-medium">से दूरी</span>
+          </button>
           <div className="relative min-w-0 flex-1">
             <label className="relative block">
               <span className="sr-only">शहर या कस्बा खोजें</span>
               <Search
-                className="pointer-events-none absolute top-1/2 left-3 size-5 -translate-y-1/2 text-muted"
+                className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted"
                 aria-hidden="true"
               />
               <input
@@ -1459,13 +1470,16 @@ export function BharatMap() {
                 placeholder="शहर, कस्बा या मंदिर खोजें"
                 autoComplete="off"
                 enterKeyHint="search"
-                className="h-12 w-full rounded-full border border-line bg-paper-2 pr-10 pl-10 text-base text-ink shadow-sm outline-none placeholder:text-muted focus-visible:border-jaipur"
+                className={
+                  "h-11 w-full rounded-full border border-line bg-paper-2 pl-8 text-[13px] text-ink shadow-sm outline-none placeholder:text-[12.5px] placeholder:text-muted focus-visible:border-jaipur " +
+                  (query ? "pr-9" : "pr-2")
+                }
               />
               {query ? (
                 <button
                   type="button"
                   onClick={() => setQuery("")}
-                  className="absolute top-1/2 right-1.5 flex size-9 -translate-y-1/2 items-center justify-center rounded-full text-muted"
+                  className="absolute top-1/2 right-1 flex size-8 -translate-y-1/2 items-center justify-center rounded-full text-muted"
                   aria-label="खोज मिटाएँ"
                 >
                   <X className="size-4" />
@@ -1505,124 +1519,31 @@ export function BharatMap() {
             ) : null}
           </div>
         </div>
-        <div className="mx-auto mt-2 flex w-full max-w-3xl items-stretch gap-2">
+        <div className="mx-auto mt-2 flex max-w-3xl items-stretch gap-1.5 overflow-x-auto">
           <button
             type="button"
-            onClick={useJaipur}
+            onClick={() => {
+              setHomeOpen((open) => !open);
+              setHomeQuery("");
+              setListOpen(false);
+              setSheetOpen(false);
+            }}
             className={
-              "min-w-0 max-w-[48%] truncate rounded-full border px-3 py-2 text-sm font-semibold shadow-sm " +
-              (!pairMode ? "border-jaipur bg-jaipur text-paper" : "border-jaipur bg-paper-2 text-jaipur")
+              "inline-flex h-11 max-w-[9.5rem] shrink-0 items-center truncate rounded-full border px-3 text-sm font-semibold shadow-sm " +
+              (homeOpen
+                ? "border-[#146b2e] bg-[#146b2e] text-white"
+                : "border-line bg-paper-2 text-ink")
             }
           >
-            {home?.name ?? "जयपुर"} से दूरी
+            डिफ़ॉल्ट: {home?.name ?? "जयपुर"}
           </button>
-          <button
-            type="button"
-            onClick={usePair}
-            className={
-              "min-w-0 flex-1 rounded-full border px-3 py-2 text-left text-sm font-semibold shadow-sm " +
-              (pairMode ? "border-jaipur bg-jaipur text-paper" : "border-jaipur bg-paper-2 text-jaipur")
-            }
-          >
-            {pairMode && fromPlace && selected ? (
-              <>
-                <span className="block truncate">{fromPlace.name} — पहली जगह</span>
-                <span className="block truncate text-xs font-medium">{selected.name} — दूसरी जगह</span>
-              </>
-            ) : pairMode && fromPlace ? (
-              <>
-                <span className="block truncate">{fromPlace.name} — पहली जगह</span>
-                <span className="block text-xs font-medium">अब दूसरी जगह चुनें</span>
-              </>
-            ) : pairMode ? (
-              <span className="block leading-tight">अब पहली जगह चुनें</span>
-            ) : (
-              <span className="block text-xs leading-tight">
-                दो जगह के मध्य दूरी और रास्ता चुनने के लिए tap करें
-              </span>
-            )}
-          </button>
-          {pairMode && (fromPlace || selected) ? (
-            <button
-              type="button"
-              onClick={clearPair}
-              className="shrink-0 rounded-full border-2 border-ink bg-ink px-3 text-sm font-bold text-paper shadow-sm"
-            >
-              Clear
-            </button>
-          ) : null}
-        </div>
-        {pairMode ? (
-        <div className="mx-auto mt-2 grid max-w-3xl grid-cols-2 gap-2">
-          {(["from", "to"] as const).map((which) => {
-            const chosen = which === "from" ? fromPlace : pairMode ? selected : null;
-            const typing = endOpen === which;
-            const hits = typing ? searchPlaces(endQuery[which]) : [];
-            const label = which === "from" ? "यहाँ से" : "यहाँ तक";
-            return (
-              <div key={which} className="relative min-w-0">
-                <label className="mb-0.5 block px-1 text-[11px] font-semibold text-ink">{label}</label>
-                <input
-                  value={typing ? endQuery[which] : (chosen?.name ?? "")}
-                  placeholder="लिखकर खोजें"
-                  autoComplete="off"
-                  enterKeyHint="search"
-                  onFocus={() => {
-                    setEndOpen(which);
-                    setEndQuery({ from: "", to: "" });
-                    setListOpen(false);
-                  }}
-                  onChange={(event) => {
-                    setEndOpen(which);
-                    setEndQuery({ from: which === "from" ? event.target.value : "", to: which === "to" ? event.target.value : "" });
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" && hits[0]) pickEnd(which, hits[0]);
-                    if (event.key === "Escape") setEndOpen(null);
-                  }}
-                  onBlur={() => {
-                    window.setTimeout(() => {
-                      setEndOpen((open) => (open === which ? null : open));
-                    }, 180);
-                  }}
-                  className="h-10 w-full rounded-full border border-line bg-paper-2 px-3 text-sm text-ink shadow-sm outline-none placeholder:text-muted focus-visible:border-jaipur"
-                />
-                {typing && endQuery[which].trim() ? (
-                  <ul className="absolute inset-x-0 top-16 z-40 max-h-64 overflow-auto rounded-2xl border border-line bg-paper-2 py-1 shadow-lg">
-                    {hits.length > 0 ? (
-                      hits.map((place) => (
-                        <li key={place.id}>
-                          <button
-                            type="button"
-                            onMouseDown={(event) => event.preventDefault()}
-                            onClick={() => pickEnd(which, place)}
-                            className="flex min-h-11 w-full flex-col justify-center px-3 py-1.5 text-left hover:bg-paper"
-                          >
-                            <span className="truncate font-medium">{place.name}</span>
-                            <span className="truncate text-xs text-muted">
-                              {place.state} · {place.kind}
-                            </span>
-                          </button>
-                        </li>
-                      ))
-                    ) : (
-                      <li className="px-3 py-2 text-sm text-muted">यह नाम नहीं मिला</li>
-                    )}
-                  </ul>
-                ) : null}
-              </div>
-            );
-          })}
-        </div>
-        ) : null}
-        <div className="mx-auto mt-2 flex max-w-3xl gap-2 overflow-x-auto">
           <button
             type="button"
             onClick={() => {
               setListOpen((open) => !open);
               setSheetOpen(false);
             }}
-            className="inline-flex h-11 items-center gap-1.5 rounded-full border border-line bg-paper-2 px-3 text-sm font-medium text-ink shadow-sm"
+            className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full border border-line bg-paper-2 px-3 text-sm font-medium text-ink shadow-sm"
           >
             <List className="size-4" aria-hidden="true" />
             सूची
@@ -1630,10 +1551,10 @@ export function BharatMap() {
           <button
             type="button"
             onClick={() => mapApi.current?.india()}
-            className="inline-flex h-11 items-center gap-1.5 rounded-full border border-line bg-paper-2 px-3 text-sm font-medium text-ink shadow-sm"
+            className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full border border-line bg-paper-2 px-3 text-sm font-medium text-ink shadow-sm"
           >
             <MapIcon className="size-4" aria-hidden="true" />
-            पूरा भारत
+            भारत
           </button>
           <button
             type="button"
@@ -1644,30 +1565,14 @@ export function BharatMap() {
               setSheetOpen(false);
             }}
             className={
-              "inline-flex h-11 items-center rounded-full border px-3 text-sm font-semibold shadow-sm " +
+              "inline-flex h-11 shrink-0 flex-col items-center justify-center rounded-full border px-3 text-sm font-semibold leading-none shadow-sm " +
               (sacredMode
                 ? "border-[#b85a08] bg-[#e07a14] text-[#1a1008]"
                 : "border-line bg-paper-2 text-ink")
             }
           >
-            धार्मिक स्थल
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setHomeOpen((open) => !open);
-              setHomeQuery("");
-              setListOpen(false);
-              setSheetOpen(false);
-            }}
-            className={
-              "inline-flex h-11 max-w-[11rem] items-center truncate rounded-full border px-3 text-sm font-semibold shadow-sm " +
-              (homeOpen
-                ? "border-[#146b2e] bg-[#146b2e] text-white"
-                : "border-line bg-paper-2 text-ink")
-            }
-          >
-            डिफ़ॉल्ट: {home?.name ?? "जयपुर"}
+            <span>धार्मिक</span>
+            <span className="mt-0.5">स्थल</span>
           </button>
         </div>
         {homeOpen ? (
