@@ -242,6 +242,23 @@ function formatKm(km: number) {
   return new Intl.NumberFormat("en-IN").format(km);
 }
 
+function placeReachKm(place: Place) {
+  const pop = place.pop || 0;
+  if (place.kind === "राजधानी" || (place.kind === "शहर" && place.tier <= 1)) {
+    if (pop >= 2000000) return 15;
+    if (pop >= 500000) return 11;
+    return 8;
+  }
+  if (place.kind === "शहर") {
+    if (pop >= 200000) return 7;
+    if (pop >= 50000) return 5.5;
+    return 4.5;
+  }
+  if (place.kind === "कस्बा") return pop >= 20000 ? 3.2 : 2.4;
+  if (place.kind === "तहसील") return 2.8;
+  return 0;
+}
+
 function stopsAlong(path: [number, number][], places: Place[], dest: Place, origin: Place | null) {
   const cum = [0];
   for (let i = 1; i < path.length; i++) {
@@ -253,9 +270,10 @@ function stopsAlong(path: [number, number][], places: Place[], dest: Place, orig
   const hits: { place: Place; at: number; off: number }[] = [];
   for (const place of places) {
     const major = place.kind === "शहर" || place.kind === "राजधानी";
-    const town = place.kind === "कस्बा" && place.tier <= 3;
-    if (!major && !town && place.id !== dest.id) continue;
-    const limit = place.id === dest.id ? 45 : major ? 24 : 9;
+    const town = place.kind === "कस्बा";
+    const tehsil = place.kind === "तहसील";
+    if (!major && !town && !tehsil && place.id !== dest.id) continue;
+    const limit = place.id === dest.id ? Math.max(placeReachKm(place), 8) : placeReachKm(place);
     let bestOff = Infinity;
     let bestAt = 0;
     const py = place.lat * 111;
@@ -297,7 +315,7 @@ function stopsAlong(path: [number, number][], places: Place[], dest: Place, orig
     const prev = kept[kept.length - 1];
     if (
       prev &&
-      hit.at - prev.at < 16 &&
+      hit.at - prev.at < 4 &&
       hit.place.id !== dest.id &&
       prev.place.id !== dest.id
     ) {
@@ -592,7 +610,12 @@ export function BharatMap() {
     setStopLeg(known);
     const pending = stops
       .map((row) => row.place)
-      .filter((place) => place.id !== origin.id && place.id !== selected?.id);
+      .filter(
+        (place) =>
+          place.id !== origin.id &&
+          place.id !== selected?.id &&
+          (place.kind === "शहर" || place.kind === "राजधानी"),
+      );
     void Promise.all(
       pending.map(async (place) => {
         const key = `${origin.id}>${place.id}`;
