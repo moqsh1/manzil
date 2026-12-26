@@ -1193,10 +1193,13 @@ export function BharatMap() {
           if (!map) return;
           const zoom = map.getZoom();
           const close = namesOpen();
-          const majorZoom = zoom >= indiaZoom + 1.6;
+          const depth = zoom - indiaZoom;
+          const cityTier =
+            depth < 0.7 ? 0 : depth < 1.15 ? 1 : depth < 2.05 ? 2 : depth < 3 ? 3 : depth < 4.1 ? 4 : 5;
+          const absoluteTier = zoom < 5.7 ? 1 : zoom < 7.3 ? 2 : zoom < 8.8 ? 3 : zoom < 10.2 ? 4 : 5;
+          const shownTier = close ? Math.max(cityTier, absoluteTier) : cityTier;
           const majorCity = (place: Place) =>
-            place.tier <= 1 && (place.kind === "शहर" || place.kind === "राजधानी");
-          const tierMax = zoom < 5.7 ? 1 : zoom < 7.3 ? 2 : zoom < 8.8 ? 3 : zoom < 10.2 ? 4 : 5;
+            isCapital(place) || (place.tier <= shownTier && (place.kind === "शहर" || place.kind === "राजधानी"));
           const showSacred = sacredModeRef.current || close;
           const sacredTier = sacredModeRef.current
             ? zoom < indiaZoom + 1.4
@@ -1204,7 +1207,7 @@ export function BharatMap() {
               : 2
             : zoom < 8.8
               ? 1
-              : tierMax;
+              : shownTier;
           const mainCity = (place: Place) =>
             isCapital(place) || place.kind === "राजधानी" || (place.kind === "शहर" && place.tier <= 2);
           const bounds = map.getBounds().pad(0.3);
@@ -1217,8 +1220,8 @@ export function BharatMap() {
               if (!pinned && place.tier > sacredTier) continue;
             } else if (sacredModeRef.current) {
               if (!pinned && !mainCity(place)) continue;
-            } else if (!pinned && !close && !isCapital(place) && !(majorZoom && majorCity(place))) continue;
-            else if (!pinned && close && place.tier > tierMax && !districtTownIds.has(place.id)) continue;
+            } else if (!pinned && !majorCity(place) && !(close && districtTownIds.has(place.id) && place.tier <= shownTier + 1)) continue;
+            else if (!pinned && place.tier > shownTier && !districtTownIds.has(place.id)) continue;
             if (!bounds.contains([place.lat, place.lng])) continue;
             want.add(place.id);
             let marker = markers.get(place.id);
@@ -1248,8 +1251,8 @@ export function BharatMap() {
               return showSacred && place.tier <= sacredTier;
             }
             if (sacredModeRef.current) return mainCity(place);
-            if (!close) return isCapital(place) || (majorZoom && majorCity(place));
-            return place.tier <= tierMax;
+            if (!close && !isCapital(place) && place.tier > shownTier) return false;
+            return place.tier <= shownTier || isCapital(place);
           }).sort((a, b) => {
             const pin = (place: Place) =>
               place.id && marked(place.id) ? 0 : place.km === 0 ? 1 : place.tier === 1 ? 2 : 3;
