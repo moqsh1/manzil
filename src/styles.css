@@ -61,7 +61,7 @@
   background: color-mix(in srgb, var(--color-paper) 82%, transparent);
   color: var(--color-muted);
   font-size: 0.65rem;
-  max-width: 70vw;
+  max-width: calc(100vw - 0.5rem);
 }
 
 .leaflet-control-zoom {

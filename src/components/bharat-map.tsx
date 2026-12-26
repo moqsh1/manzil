@@ -836,6 +836,9 @@ export function BharatMap() {
           attributionControl: true,
           renderer: L.svg({ padding: 1 }),
         });
+        map.attributionControl.setPrefix(
+          'Developed by - मनोज लालवानी | <a href="https://leafletjs.com" title="A JavaScript library for interactive maps">Leaflet</a>',
+        );
         map.fitBounds(INDIA_BOUNDS, { paddingTopLeft: [8, 78], paddingBottomRight: [8, 16] });
         const indiaZoom = map.getZoom();
         const routePane = map.createPane("route");
