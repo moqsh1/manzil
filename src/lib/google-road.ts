@@ -402,7 +402,7 @@ async function ensureMainRoad(
   const road = extra?.find((route) => !/expy|expressway|\bNE\s?\d/i.test(route.via)) ?? extra?.[0];
   if (!road || road.path.length < 3 || road.km > routes[0].km * 1.35) return routes;
   if (routes.some((route) => route.via === road.via && Math.abs(route.km - road.km) < 12)) return routes;
-  return [routes[0], road, ...routes.slice(1, 2)];
+  return [road, routes[0], ...routes.slice(1, 2)];
 }
 
 async function nearestTownName(lat: number, lng: number) {

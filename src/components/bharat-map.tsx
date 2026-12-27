@@ -279,7 +279,8 @@ function stopsAlong(
     const tehsil = place.kind === "तहसील";
     if (!major && !town && !tehsil && place.id !== dest.id) continue;
     const said = googleSaid(place, named);
-    const limit = place.id === dest.id ? 12 : said ? 20 : onRoadKm(place);
+    const famousTown = (place.kind === "कस्बा" || place.kind === "शहर") && place.pop >= 8000;
+    const limit = place.id === dest.id ? 12 : said ? 20 : famousTown ? 12 : onRoadKm(place);
     let bestOff = Infinity;
     let bestAt = 0;
     const py = place.lat * 111;
@@ -530,6 +531,25 @@ function stopsFromLabels(
   const destAt = unique.findIndex((row) => row.place.id === dest.id);
   if (destAt >= 0 && destAt !== unique.length - 1) unique.push(unique.splice(destAt, 1)[0]);
   return unique;
+}
+
+function mergeStopRows(
+  along: { place: Place; at: number }[],
+  labeled: { place: Place; at: number }[],
+  destId: string,
+) {
+  const rows: { place: Place; at: number }[] = [];
+  const names = new Set<string>();
+  for (const row of [...along, ...labeled]) {
+    const key = foldName(row.place.name);
+    if (!key || names.has(key) || !hasHindi(row.place.name)) continue;
+    names.add(key);
+    rows.push(row);
+  }
+  rows.sort((a, b) => a.at - b.at);
+  const destAt = rows.findIndex((row) => row.place.id === destId);
+  if (destAt > 0 && destAt !== rows.length - 1) rows.push(rows.splice(destAt, 1)[0]);
+  return rows;
 }
 
 function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number) {
@@ -826,7 +846,8 @@ export function BharatMap() {
     const along = stopsAlong(active.path, places, selected, fromPlace, active.along ?? []);
     if (!roadLabels?.spots.length) return along;
     const labeled = stopsFromLabels(active.path, roadLabels, places, selected, fromPlace);
-    return labeled.length >= 2 ? labeled : along;
+    const merged = mergeStopRows(along, labeled, selected.id);
+    return merged.length >= 2 ? merged : along;
   }, [selected, active, places, fromPlace, roadLabels, statesReady]);
 
   useEffect(() => {
