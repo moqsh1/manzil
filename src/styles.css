@@ -71,17 +71,14 @@
 .zoom-hint {
   display: block;
   width: max-content;
-  max-width: 15rem;
+  max-width: none;
   transform: translate(-50%, -50%);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--color-paper) 90%, transparent);
-  padding: 3px 8px;
   text-align: center;
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 650;
-  line-height: 1.35;
+  line-height: 1.2;
   color: var(--color-ink);
-  white-space: normal;
+  white-space: nowrap;
 }
 
 .leaflet-bar {
