@@ -1483,7 +1483,10 @@ export function BharatMap() {
         </div>
       ) : null}
       {hintOn && !failed ? (
-        <p className="zoom-hint">(नक्शे पर ज़ूम करते जाएं और जगह के नाम पर टैप करें)</p>
+        <p className="zoom-hint">
+          <span>दूरी, लगने वाला समय और रास्ते में आने वाली जगहों का नाम जानें।</span>
+          <span>नक्शे पर ज़ूम करते जाएं और जगह के नाम पर टैप करें</span>
+        </p>
       ) : null}
 
       <header className="fixed inset-x-0 top-0 z-30 px-2 pt-3">
