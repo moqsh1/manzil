@@ -3,7 +3,7 @@ import { ArrowUp, Clock, List, Map as MapIcon, Search, X } from "lucide-react";
 import type { Place } from "@/data/places";
 import { INDIA_SKETCH, INDIA_SKETCH_BOX } from "@/data/india-sketch";
 import districtHi from "@/data/district-hi.json";
-import { getGoogleRoad, type GoogleRoad } from "@/lib/google-road";
+import { getGoogleRoad, placesAlongRoad, type GoogleRoad, type RoadLabels } from "@/lib/google-road";
 
 const leafletPromise = typeof window === "undefined" ? null : import("leaflet");
 const outlinePromise = import("@/data/india-outline.json");
@@ -347,6 +347,99 @@ function stopsAlong(
   return rows;
 }
 
+function foldName(value: string) {
+  return value
+    .toLowerCase()
+    .replace(/़/g, "")
+    .replace(/\s+/g, "")
+    .replace(/पुरा$/u, "पुर")
+    .replace(/pura$/i, "pur");
+}
+
+function stopsFromLabels(
+  path: [number, number][],
+  labels: RoadLabels,
+  catalog: Place[],
+  dest: Place,
+  origin: Place | null,
+) {
+  const rows: { place: Place; at: number }[] = [];
+  const used = new Set<string>();
+  const start = origin ?? catalog.find((place) => place.km === 0) ?? null;
+  if (start) {
+    rows.push({ place: start, at: 0 });
+    used.add(foldName(start.name));
+  }
+  if (labels.expressway) {
+    const anchor = path[Math.min(path.length - 1, Math.max(1, Math.floor(path.length * 0.08)))];
+    rows.push({
+      place: {
+        id: `way-${labels.expressway}`,
+        name: `एक्सप्रेसवे · ${labels.expressway}`,
+        en: labels.expressway,
+        lat: anchor[0],
+        lng: anchor[1],
+        km: 0,
+        pop: 0,
+        tier: 3,
+        kind: "कस्बा",
+        state: start?.state ?? "",
+      },
+      at: 0.4,
+    });
+  }
+  for (const spot of labels.spots) {
+    const key = foldName(spot.name);
+    if (used.has(key) || key === foldName(dest.name)) continue;
+    let match: Place | null = null;
+    let matchKm = Infinity;
+    for (const place of catalog) {
+      if (place.kind === "धार्मिक" || place.kind === "गाँव") continue;
+      const named = foldName(place.name) === key || foldName(place.en) === key;
+      if (!named) continue;
+      const km = haversineKm(spot.lat, spot.lng, place.lat, place.lng);
+      if (km < 12 && km < matchKm) {
+        match = place;
+        matchKm = km;
+      }
+    }
+    const place =
+      match ??
+      ({
+        id: `way-${spot.lat.toFixed(3)}-${spot.lng.toFixed(3)}`,
+        name: spot.name,
+        en: spot.name,
+        lat: spot.lat,
+        lng: spot.lng,
+        km: 0,
+        pop: 0,
+        tier: 3,
+        kind: "कस्बा",
+        state: start?.state ?? "",
+      } satisfies Place);
+    used.add(key);
+    rows.push({ place, at: Math.max(0.6, spot.at) });
+  }
+  const endAt = path.reduce((sum, point, index) => {
+    if (index === 0) return 0;
+    const prev = path[index - 1];
+    return sum + haversineKm(prev[0], prev[1], point[0], point[1]);
+  }, 0);
+  if (!used.has(foldName(dest.name))) rows.push({ place: dest, at: Math.max(endAt, rows.at(-1)?.at ?? 0) });
+  else rows.push({ place: dest, at: Math.max(endAt, rows.at(-1)?.at ?? 0) });
+  rows.sort((a, b) => a.at - b.at);
+  const unique: { place: Place; at: number }[] = [];
+  const ids = new Set<string>();
+  for (const row of rows) {
+    if (ids.has(row.place.id)) continue;
+    ids.add(row.place.id);
+    unique.push(row);
+  }
+  const destAt = unique.findIndex((row) => row.place.id === dest.id);
+  if (destAt >= 0 && destAt !== unique.length - 1) unique.push(unique.splice(destAt, 1)[0]);
+  return unique;
+}
+
 function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number) {
   const p = Math.PI / 180;
   const x = (lat2 - lat1) * p;
@@ -467,6 +560,7 @@ export function BharatMap() {
   const districtPaintRef = useRef<(() => void) | null>(null);
   const [road, setRoad] = useState<RoadRoute | "none" | "loading" | "idle">("idle");
   const [routePick, setRoutePick] = useState(0);
+  const [roadLabels, setRoadLabels] = useState<RoadLabels | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const roadCache = useRef(new Map<string, RoadRoute | "none">());
   const roadPathRef = useRef<[number, number][] | null>(null);
@@ -601,11 +695,36 @@ export function BharatMap() {
     syncRef.current?.();
   }, [road, selected, fromPlace, pairMode]);
 
+  useEffect(() => {
+    if (typeof active !== "object" || active.path.length < 2) {
+      setRoadLabels(null);
+      return;
+    }
+    let cancelled = false;
+    const path =
+      active.path.length > 140
+        ? Array.from({ length: 140 }, (_, index) => active.path[Math.round((index * (active.path.length - 1)) / 139)])
+        : active.path;
+    placesAlongRoad({ data: { path, via: active.via } })
+      .then((labels) => {
+        if (!cancelled) setRoadLabels(labels);
+      })
+      .catch(() => {
+        if (!cancelled) setRoadLabels(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [active]);
+
   const stops = useMemo(() => {
     if (!selected || typeof active !== "object" || active.path.length < 2) return [];
     if (!fromPlace && selected.km === 0) return [];
-    return stopsAlong(active.path, places, selected, fromPlace, active.along ?? []);
-  }, [selected, active, places, fromPlace]);
+    const along = stopsAlong(active.path, places, selected, fromPlace, active.along ?? []);
+    if (!roadLabels?.spots.length && !roadLabels?.expressway) return along;
+    const labeled = stopsFromLabels(active.path, roadLabels, places, selected, fromPlace);
+    return labeled.length >= 2 ? labeled : along;
+  }, [selected, active, places, fromPlace, roadLabels]);
 
   useEffect(() => {
     if (typeof active !== "object" || stops.length < 2 || routePick > 0) return;
