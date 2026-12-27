@@ -423,6 +423,8 @@ function withOriginKm(list: Place[], origin: { id: string; lat: number; lng: num
 
 export function BharatMap() {
   const hostRef = useRef<HTMLDivElement>(null);
+  const hintRef = useRef<HTMLParagraphElement>(null);
+  const mapRef = useRef<import("leaflet").Map | null>(null);
   const mapApi = useRef<{
     fly: (lat: number, lng: number) => void;
     india: () => void;
@@ -864,6 +866,7 @@ export function BharatMap() {
           'Developed by - मनोज लालवानी | <a href="https://leafletjs.com" title="A JavaScript library for interactive maps">Leaflet</a>',
         );
         map.fitBounds(INDIA_BOUNDS, { paddingTopLeft: [8, 78], paddingBottomRight: [8, 16] });
+        mapRef.current = map;
         const indiaZoom = map.getZoom();
         const routePane = map.createPane("route");
         routePane.style.zIndex = "450";
@@ -1464,8 +1467,34 @@ export function BharatMap() {
       districtPaintRef.current = null;
       map?.remove();
       map = null;
+      mapRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    if (!hintOn || !ready) return;
+    const place = () => {
+      const map = mapRef.current;
+      const el = hintRef.current;
+      if (!map || !el) return;
+      const header = document.querySelector("header");
+      const headerBottom = header?.getBoundingClientRect().bottom ?? 0;
+      const north = map.latLngToContainerPoint([INDIA_BOUNDS[1][0], 82.7]);
+      const mid = (headerBottom + north.y) / 2;
+      el.style.top = `${Math.round(mid - el.offsetHeight / 2)}px`;
+    };
+    place();
+    const map = mapRef.current;
+    if (!map) return;
+    map.on("moveend", place);
+    map.on("zoomend", place);
+    window.addEventListener("resize", place);
+    return () => {
+      map.off("moveend", place);
+      map.off("zoomend", place);
+      window.removeEventListener("resize", place);
+    };
+  }, [hintOn, ready]);
 
   return (
     <>
@@ -1483,7 +1512,7 @@ export function BharatMap() {
         </div>
       ) : null}
       {hintOn && !failed ? (
-        <p className="zoom-hint">
+        <p ref={hintRef} className="zoom-hint">
           <span>दूरी, लगने वाला समय और रास्ते में आने वाली जगहों का नाम जानें।</span>
           <span>नक्शे पर ज़ूम करते जाएं और जगह के नाम पर टैप करें</span>
         </p>
