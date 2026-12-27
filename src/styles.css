@@ -69,14 +69,19 @@
 }
 
 .zoom-hint {
-  display: block;
-  width: max-content;
-  max-width: none;
+  position: fixed;
+  top: 11rem;
+  right: 0;
+  left: 0;
+  z-index: 25;
+  margin: 0;
+  padding: 0 4px;
+  pointer-events: none;
   text-align: center;
   font-size: 16px;
   font-weight: 650;
   line-height: 1.2;
-  color: var(--color-ink);
+  color: #8a847c;
   white-space: nowrap;
 }
 
