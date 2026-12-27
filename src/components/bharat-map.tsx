@@ -1477,6 +1477,11 @@ export function BharatMap() {
           </svg>
         </div>
       ) : null}
+      {!ready && !failed ? (
+        <p className="pointer-events-none fixed inset-x-4 top-36 z-20 text-center text-sm font-semibold leading-snug text-ink">
+          नक्शे पर ज़ूम करते जाएं और जगह के नाम पर टैप करें
+        </p>
+      ) : null}
 
       <header className="fixed inset-x-0 top-0 z-30 px-2 pt-3">
         <div className="mx-auto flex max-w-3xl items-center gap-1.5">
