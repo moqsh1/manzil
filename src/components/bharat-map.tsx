@@ -1364,6 +1364,15 @@ export function BharatMap() {
               if (!bounds.contains(row.at) && !(row.place && bounds.contains([row.place.lat, row.place.lng]))) {
                 continue;
               }
+              const at = row.place ? ([row.place.lat, row.place.lng] as [number, number]) : row.at;
+              L.circleMarker(at, {
+                radius: 4.5,
+                color: "#fffaf3",
+                weight: 1.5,
+                fillColor: "#146b2e",
+                fillOpacity: 1,
+                interactive: false,
+              }).addTo(districtLabels);
               const hit = row.place;
               const icon = L.divIcon({
                 className: hit ? "place-pin district-hit" : "place-pin",
@@ -1373,7 +1382,7 @@ export function BharatMap() {
                 iconSize: [0, 0],
                 iconAnchor: [0, 0],
               });
-              const marker = L.marker(hit ? [hit.lat, hit.lng] : row.at, {
+              const marker = L.marker(at, {
                 icon,
                 interactive: Boolean(hit),
                 keyboard: false,
@@ -1490,18 +1499,20 @@ export function BharatMap() {
           const mainCity = (place: Place) =>
             isCapital(place) || place.kind === "राजधानी" || (place.kind === "शहर" && place.tier <= 2);
           const bounds = map.getBounds().pad(0.3);
+          const showDot = (place: Place) => {
+            const pinned = marked(place.id) || place.km === 0;
+            if (pinned) return true;
+            if (place.id.startsWith("d:")) return false;
+            if (close && districtTownIds.has(place.id)) return false;
+            if (!bounds.contains([place.lat, place.lng])) return false;
+            if (place.kind === "धार्मिक") return showSacred && place.tier <= sacredTier;
+            if (sacredModeRef.current) return mainCity(place);
+            if (!close && !isCapital(place) && place.tier > shownTier) return false;
+            return place.tier <= shownTier || isCapital(place);
+          };
           const want = new Set<string>();
           for (const place of placesRef.current) {
-            const pinned = marked(place.id) || (place.km === 0);
-            if (!pinned && place.id.startsWith("d:")) continue;
-            if (place.kind === "धार्मिक") {
-              if (!pinned && !showSacred) continue;
-              if (!pinned && place.tier > sacredTier) continue;
-            } else if (sacredModeRef.current) {
-              if (!pinned && !mainCity(place)) continue;
-            } else if (!pinned && !majorCity(place) && !(close && districtTownIds.has(place.id) && place.tier <= shownTier + 1)) continue;
-            else if (!pinned && place.tier > shownTier && !districtTownIds.has(place.id)) continue;
-            if (!bounds.contains([place.lat, place.lng])) continue;
+            if (!showDot(place)) continue;
             want.add(place.id);
             let marker = markers.get(place.id);
             if (!marker) {

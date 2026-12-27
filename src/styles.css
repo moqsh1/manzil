@@ -160,7 +160,7 @@
 
 .district-label {
   display: inline-block;
-  transform: translate(-50%, -50%);
+  transform: translate(8px, -50%);
   padding: 0.08rem 0.38rem;
   border-radius: 0.35rem;
   background: #146b2e;
