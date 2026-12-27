@@ -46,7 +46,7 @@
 .leaflet-container {
   height: 100%;
   width: 100%;
-  background: #f3eee4;
+  background: #efe8dc;
   font-family: var(--font-sans);
 }
 
@@ -58,10 +58,13 @@
 }
 
 .leaflet-control-attribution {
-  background: color-mix(in srgb, var(--color-paper) 82%, transparent);
-  color: var(--color-muted);
-  font-size: 0.65rem;
+  background: rgb(255 250 243 / 0.9);
+  color: #6d645c;
+  font-size: 0.62rem;
+  line-height: 1.35;
   max-width: calc(100vw - 0.5rem);
+  border-radius: 0.6rem 0 0 0;
+  padding: 2px 6px;
 }
 
 .leaflet-control-zoom {
@@ -74,19 +77,20 @@
   left: 50%;
   z-index: 25;
   width: max-content;
-  max-width: calc(100vw - 16px);
+  max-width: calc(100vw - 20px);
   margin: 0;
   transform: translateX(-50%);
-  padding: 7px 10px;
+  padding: 8px 12px;
   pointer-events: none;
   text-align: center;
-  font-size: 13.5px;
-  font-weight: 650;
-  line-height: 1.35;
-  color: #6e6862;
-  background: #fff;
-  border-radius: 14px;
-  box-shadow: 0 1px 4px rgba(30, 26, 22, 0.12);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: #5f5852;
+  background: rgb(255 255 255 / 0.96);
+  border: 1px solid rgb(255 255 255 / 0.8);
+  border-radius: 16px;
+  box-shadow: 0 8px 24px rgb(30 26 22 / 0.1);
 }
 
 .zoom-hint span {
@@ -133,7 +137,7 @@
   font-weight: 600;
   line-height: 1.35;
   white-space: nowrap;
-  box-shadow: 0 1px 2px rgb(30 26 22 / 0.14);
+  box-shadow: 0 1px 1px rgb(30 26 22 / 0.08);
 }
 
 .place-label.is-metro,

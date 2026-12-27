@@ -646,12 +646,8 @@ export function BharatMap() {
   const [hintOn, setHintOn] = useState(true);
   const [failed, setFailed] = useState(false);
   const [query, setQuery] = useState("");
-  const [endQuery, setEndQuery] = useState({ from: "", to: "" });
-  const [endOpen, setEndOpen] = useState<"from" | "to" | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [pairMode, setPairMode] = useState(false);
-  const [fromId, setFromId] = useState<string | null>(null);
   const [stopLeg, setStopLeg] = useState<Record<string, { km: number; seconds: number }>>({});
   const [listOpen, setListOpen] = useState(false);
   const [sacredMode, setSacredMode] = useState(false);
@@ -678,27 +674,15 @@ export function BharatMap() {
   const roadCache = useRef(new Map<string, RoadRoute | "none">());
   const roadPathRef = useRef<[number, number][] | null>(null);
   const chooseRef = useRef<(place: Place) => void>(() => {});
-  const fromIdRef = useRef<string | null>(null);
-  const selectedIdRef = useRef<string | null>(null);
 
   const selected = places.find((place) => place.id === selectedId) ?? null;
-  const fromPlace = places.find((place) => place.id === fromId) ?? null;
   const home = useMemo(
     () => places.find((place) => place.id === homeId) ?? places.find((place) => place.km === 0) ?? null,
     [places, homeId],
   );
-  const straightKm = selected
-    ? fromPlace
-      ? Math.max(1, Math.round(haversineKm(fromPlace.lat, fromPlace.lng, selected.lat, selected.lng)))
-      : selected.km
-    : 0;
+  const straightKm = selected ? selected.km : 0;
   const aim = selected
-    ? bearingBetween(
-        fromPlace?.lat ?? home?.lat ?? JAIPUR.lat,
-        fromPlace?.lng ?? home?.lng ?? JAIPUR.lng,
-        selected.lat,
-        selected.lng,
-      )
+    ? bearingBetween(home?.lat ?? JAIPUR.lat, home?.lng ?? JAIPUR.lng, selected.lat, selected.lng)
     : 0;
   const active = useMemo(() => {
     if (typeof road !== "object") return road;
@@ -758,7 +742,7 @@ export function BharatMap() {
   }, [sacredMode]);
 
   useEffect(() => {
-    const origin = pairMode ? fromPlace : home;
+    const origin = home;
     if (!selected || !origin || origin.id === selected.id) {
       setRoad("idle");
       return;
@@ -793,20 +777,19 @@ export function BharatMap() {
     return () => {
       controller.cancelled = true;
     };
-  }, [selected, fromPlace, home, pairMode]);
+  }, [selected, home]);
 
   useEffect(() => {
-    const pairTrip = Boolean(pairMode && fromPlace && selected && fromPlace.id !== selected.id);
-    const jaipurTrip = Boolean(!pairMode && selected && selected.km !== 0);
+    const trip = Boolean(selected && selected.km !== 0);
     const suggested =
       typeof road === "object" && road.routes?.[0]?.path && road.routes[0].path.length > 2
         ? road.routes[0].path
         : typeof road === "object" && road.path.length > 2
           ? road.path
           : null;
-    roadPathRef.current = (pairTrip || jaipurTrip) && suggested ? suggested : null;
+    roadPathRef.current = trip && suggested ? suggested : null;
     syncRef.current?.();
-  }, [road, selected, fromPlace, pairMode]);
+  }, [road, selected]);
 
   useEffect(() => {
     let live = true;
@@ -842,17 +825,17 @@ export function BharatMap() {
 
   const stops = useMemo(() => {
     if (!selected || typeof active !== "object" || active.path.length < 2) return [];
-    if (!fromPlace && selected.km === 0) return [];
-    const along = stopsAlong(active.path, places, selected, fromPlace, active.along ?? []);
+    if (selected.km === 0) return [];
+    const along = stopsAlong(active.path, places, selected, null, active.along ?? []);
     if (!roadLabels?.spots.length) return along;
-    const labeled = stopsFromLabels(active.path, roadLabels, places, selected, fromPlace);
+    const labeled = stopsFromLabels(active.path, roadLabels, places, selected, null);
     const merged = mergeStopRows(along, labeled, selected.id);
     return merged.length >= 2 ? merged : along;
-  }, [selected, active, places, fromPlace, roadLabels, statesReady]);
+  }, [selected, active, places, roadLabels, statesReady]);
 
   useEffect(() => {
     if (typeof active !== "object" || stops.length < 2 || routePick > 0) return;
-    const origin = fromPlace ?? home ?? places.find((place) => place.km === 0) ?? null;
+    const origin = home ?? places.find((place) => place.km === 0) ?? null;
     if (!origin) return;
     let cancelled = false;
     const known: Record<string, { km: number; seconds: number }> = {
@@ -905,7 +888,7 @@ export function BharatMap() {
     return () => {
       cancelled = true;
     };
-  }, [stops, fromPlace, selected, active, places, home]);
+  }, [stops, selected, active, places, home]);
 
   const results = useMemo(() => {
     const trimmed = query.trim();
@@ -948,62 +931,13 @@ export function BharatMap() {
       .map((row) => row.place);
   }
 
-  function pickEnd(which: "from" | "to", place: Place) {
-    setPairMode(true);
-    setEndOpen(null);
-    setEndQuery({ from: "", to: "" });
-    setQuery("");
-    setListOpen(false);
-    const from = which === "from" ? place.id : fromIdRef.current;
-    let to = which === "to" ? place.id : pairMode ? selectedIdRef.current : null;
-    if (from && to && from === to) to = null;
-    fromIdRef.current = from;
-    selectedIdRef.current = to;
-    setFromId(from);
-    setSelectedId(to);
-    if (from && to) {
-      setSheetOpen(true);
-      mapApi.current?.select(to, from);
-    } else {
-      setSheetOpen(false);
-      setRoad("idle");
-      roadPathRef.current = null;
-      mapApi.current?.select(to, from);
-    }
-  }
-
   function choose(place: Place) {
     setQuery("");
     setListOpen(false);
-    if (!pairMode) {
-      fromIdRef.current = null;
-      selectedIdRef.current = place.id;
-      setFromId(null);
-      setSelectedId(place.id);
-      setSheetOpen(true);
-      mapApi.current?.select(place.id, null);
-      if (place.km === 0) mapApi.current?.fly(place.lat, place.lng);
-      return;
-    }
-    const from = fromIdRef.current;
-    const current = selectedIdRef.current;
-    const pairDone = Boolean(from && current && from !== current);
-    if (!from || pairDone) {
-      fromIdRef.current = place.id;
-      selectedIdRef.current = null;
-      setFromId(place.id);
-      setSelectedId(null);
-      setSheetOpen(false);
-      setRoad("idle");
-      roadPathRef.current = null;
-      mapApi.current?.select(null, place.id);
-      return;
-    }
-    if (from === place.id) return;
-    selectedIdRef.current = place.id;
     setSelectedId(place.id);
     setSheetOpen(true);
-    mapApi.current?.select(place.id, from);
+    mapApi.current?.select(place.id, null);
+    if (place.km === 0) mapApi.current?.fly(place.lat, place.lng);
   }
   chooseRef.current = choose;
 
@@ -1024,52 +958,22 @@ export function BharatMap() {
     setPlaces(next);
     setHomeOpen(false);
     setHomeQuery("");
-    setPairMode(false);
-    fromIdRef.current = null;
-    selectedIdRef.current = place.id;
-    setFromId(null);
     setSelectedId(place.id);
     setSheetOpen(true);
     setListOpen(false);
     setRoad("idle");
     roadPathRef.current = null;
-    setEndOpen(null);
-    setEndQuery({ from: "", to: "" });
     mapApi.current?.select(place.id, null);
     mapApi.current?.fly(place.lat, place.lng);
     syncRef.current?.();
   }
 
   function useJaipur() {
-    setPairMode(false);
-    fromIdRef.current = null;
-    selectedIdRef.current = null;
-    setFromId(null);
     setSelectedId(null);
     setSheetOpen(false);
     setRoad("idle");
     roadPathRef.current = null;
-    setEndOpen(null);
-    setEndQuery({ from: "", to: "" });
     mapApi.current?.select(null, null);
-  }
-
-  function usePair() {
-    if (pairMode) return;
-    setPairMode(true);
-    fromIdRef.current = null;
-    selectedIdRef.current = null;
-    setFromId(null);
-    setSelectedId(null);
-    setSheetOpen(false);
-    setListOpen(false);
-    setRoad("idle");
-    roadPathRef.current = null;
-    mapApi.current?.select(null, null);
-  }
-
-  function clearPair() {
-    useJaipur();
   }
 
   function closeSheet() {
@@ -1766,21 +1670,22 @@ export function BharatMap() {
         </p>
       ) : null}
 
-      <header className="fixed inset-x-0 top-0 z-30 px-2 pt-3">
-        <div className="mx-auto flex max-w-3xl items-center gap-1.5">
-          <div className="w-[4.35rem] shrink-0 rounded-xl border border-line bg-white px-1.5 py-1 shadow-sm">
-            <p className="inline-block rounded-md bg-[#146b2e] px-1.5 py-1 font-display text-lg font-bold leading-none text-white">
+      <header className="fixed inset-x-0 top-0 z-30 px-2.5 pt-[max(0.5rem,env(safe-area-inset-top))]">
+        <div className="mx-auto max-w-lg rounded-[1.35rem] border border-white/80 bg-white/94 p-1.5 shadow-[0_10px_28px_rgb(30_26_22/0.12)] backdrop-blur-md">
+        <div className="flex items-center gap-1.5">
+          <div className="w-[4.15rem] shrink-0 pl-0.5">
+            <p className="inline-block rounded-lg bg-[#146b2e] px-2 py-1 font-display text-[17px] font-bold leading-none text-white">
               मंज़िल
             </p>
-            <p className="mt-1 text-[10px] font-semibold leading-tight text-ink">दूरी और रास्ता</p>
+            <p className="mt-1 text-center text-[9px] font-semibold leading-tight tracking-wide text-[#5e564e]">दूरी और रास्ता</p>
           </div>
           <button
             type="button"
             onClick={useJaipur}
-            className="inline-flex h-11 w-[4.6rem] shrink-0 flex-col items-center justify-center rounded-full border border-jaipur bg-jaipur px-1.5 leading-none text-paper shadow-sm"
+            className="inline-flex h-10 w-[4.5rem] shrink-0 flex-col items-center justify-center rounded-2xl bg-[#c2410c] px-1.5 leading-none text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.25)]"
           >
             <span className="max-w-full truncate text-[13px] font-semibold">{home?.name ?? "जयपुर"}</span>
-            <span className="mt-0.5 text-[10px] font-medium">से दूरी</span>
+            <span className="mt-0.5 text-[10px] font-medium text-white/90">से दूरी</span>
           </button>
           <div className="relative min-w-0 flex-1">
             <label className="relative block">
@@ -1803,7 +1708,7 @@ export function BharatMap() {
                 autoComplete="off"
                 enterKeyHint="search"
                 className={
-                  "h-11 w-full rounded-full border border-line bg-paper-2 pl-8 text-base text-ink shadow-sm outline-none placeholder:text-sm placeholder:text-muted focus-visible:border-jaipur " +
+                  "h-10 w-full rounded-2xl border border-transparent bg-[#f4efe6] pl-8 text-base text-ink outline-none placeholder:text-[13px] placeholder:text-muted focus-visible:border-[#c2410c] " +
                   (query ? "pr-9" : "pr-2")
                 }
               />
@@ -1819,7 +1724,7 @@ export function BharatMap() {
               ) : null}
             </label>
             {results.length > 0 ? (
-              <ul className="absolute inset-x-0 top-14 max-h-[50dvh] overflow-auto rounded-2xl border border-line bg-paper-2 py-1 shadow-lg">
+              <ul className="absolute inset-x-0 top-12 z-40 max-h-[50dvh] overflow-auto rounded-2xl border border-[#eadfce] bg-white py-1 shadow-lg">
                 {results.map((place) => (
                   <li key={place.id}>
                     <button
@@ -1841,17 +1746,17 @@ export function BharatMap() {
                 ))}
               </ul>
             ) : query.trim() && places.length === 0 ? (
-              <p className="absolute inset-x-0 top-14 rounded-2xl border border-line bg-paper-2 px-3 py-3 text-sm text-muted shadow-lg">
+              <p className="absolute inset-x-0 top-12 z-40 rounded-2xl border border-[#eadfce] bg-white px-3 py-3 text-sm text-muted shadow-lg">
                 शहर खुल रहे हैं
               </p>
             ) : query.trim() ? (
-              <p className="absolute inset-x-0 top-14 rounded-2xl border border-line bg-paper-2 px-3 py-3 text-sm text-muted shadow-lg">
+              <p className="absolute inset-x-0 top-12 z-40 rounded-2xl border border-[#eadfce] bg-white px-3 py-3 text-sm text-muted shadow-lg">
                 यह नाम नहीं मिला। हिंदी या अंग्रेज़ी में फिर खोजें।
               </p>
             ) : null}
           </div>
         </div>
-        <div className="mx-auto mt-2 flex max-w-3xl items-stretch gap-1.5 overflow-x-auto">
+        <div className="mt-1.5 flex items-stretch gap-1 overflow-x-auto px-0.5 pb-0.5">
           <button
             type="button"
             onClick={() => {
@@ -1861,10 +1766,8 @@ export function BharatMap() {
               setSheetOpen(false);
             }}
             className={
-              "inline-flex h-11 max-w-[9.5rem] shrink-0 items-center truncate rounded-full border px-3 text-sm font-semibold shadow-sm " +
-              (homeOpen
-                ? "border-[#146b2e] bg-[#146b2e] text-white"
-                : "border-line bg-paper-2 text-ink")
+              "inline-flex h-9 max-w-[9.5rem] shrink-0 items-center truncate rounded-full px-3 text-[13px] font-semibold " +
+              (homeOpen ? "bg-[#146b2e] text-white" : "bg-[#f4efe6] text-ink")
             }
           >
             डिफ़ॉल्ट: {home?.name ?? "जयपुर"}
@@ -1875,17 +1778,17 @@ export function BharatMap() {
               setListOpen((open) => !open);
               setSheetOpen(false);
             }}
-            className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full border border-line bg-paper-2 px-3 text-sm font-medium text-ink shadow-sm"
+            className="inline-flex h-9 shrink-0 items-center gap-1 rounded-full bg-[#f4efe6] px-3 text-[13px] font-semibold text-ink"
           >
-            <List className="size-4" aria-hidden="true" />
+            <List className="size-3.5" aria-hidden="true" />
             सूची
           </button>
           <button
             type="button"
             onClick={() => mapApi.current?.india()}
-            className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full border border-line bg-paper-2 px-3 text-sm font-medium text-ink shadow-sm"
+            className="inline-flex h-9 shrink-0 items-center gap-1 rounded-full bg-[#f4efe6] px-3 text-[13px] font-semibold text-ink"
           >
-            <MapIcon className="size-4" aria-hidden="true" />
+            <MapIcon className="size-3.5" aria-hidden="true" />
             भारत
           </button>
           <button
@@ -1897,18 +1800,17 @@ export function BharatMap() {
               setSheetOpen(false);
             }}
             className={
-              "inline-flex h-11 shrink-0 flex-col items-center justify-center rounded-full border px-3 text-sm font-semibold leading-none shadow-sm " +
-              (sacredMode
-                ? "border-[#b85a08] bg-[#e07a14] text-[#1a1008]"
-                : "border-line bg-paper-2 text-ink")
+              "inline-flex h-9 shrink-0 flex-col items-center justify-center rounded-full px-3 text-[12px] font-semibold leading-none " +
+              (sacredMode ? "bg-[#e07a14] text-[#1a1008]" : "bg-[#f4efe6] text-ink")
             }
           >
             <span>धार्मिक</span>
             <span className="mt-0.5">स्थल</span>
           </button>
         </div>
+        </div>
         {homeOpen ? (
-          <div className="relative mx-auto mt-2 max-w-3xl">
+          <div className="relative mx-auto mt-2 max-w-lg">
             <input
               value={homeQuery}
               onChange={(event) => setHomeQuery(event.target.value)}
@@ -1959,29 +1861,20 @@ export function BharatMap() {
       ) : null}
 
       {sheetOpen && selected && !listOpen ? (
-        <section className="sheet-in absolute inset-x-0 bottom-0 z-30 flex max-h-[78dvh] flex-col overflow-hidden px-3 pb-3">
-          <div className="mx-auto flex max-h-full min-h-0 w-full max-w-md flex-col overflow-hidden rounded-card border border-line bg-paper-2 shadow-lg">
-            <div className="shrink-0 px-4 pt-3">
+        <section className="sheet-in absolute inset-x-0 bottom-0 z-30 flex max-h-[78dvh] flex-col overflow-hidden px-2.5 pb-[max(0.6rem,env(safe-area-inset-bottom))]">
+          <div className="mx-auto flex max-h-full min-h-0 w-full max-w-md flex-col overflow-hidden rounded-[1.6rem] border border-[#eadfce] bg-[#fffaf6] shadow-[0_-16px_40px_rgb(30_26_22/0.16)]">
+            <div className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-[#e6d9c6]" />
+            <div className="shrink-0 px-4 pt-2">
               <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <h2 className="font-display text-3xl leading-none text-ink">
-                  {fromPlace ? (
-                    <>
-                      <span className="mb-1 block text-base font-medium text-muted">{fromPlace.name} से</span>
-                      {selected.name}
-                    </>
-                  ) : (
-                    selected.name
-                  )}
-                </h2>
-                <p className="mt-1 text-sm text-muted">
-                  {fromPlace
-                    ? `${fromPlace.state} से ${selected.state}`
-                    : `${home && selected.id !== home.id ? `${home.name} से · ` : ""}${selected.state} · ${selected.kind}`}
-                  {!fromPlace ? <span className="text-muted"> · {selected.en}</span> : null}
+                <h2 className="font-display text-[1.85rem] leading-none tracking-tight text-ink">{selected.name}</h2>
+                <p className="mt-1.5 text-sm text-muted">
+                  {home && selected.id !== home.id ? `${home.name} से · ` : ""}
+                  {selected.state} · {selected.kind}
+                  <span> · {selected.en}</span>
                 </p>
                 {selected.note ? <p className="mt-1 text-sm font-medium text-jaipur">{selected.note}</p> : null}
-                {!fromPlace && selected.km !== 0 ? (
+                {selected.km !== 0 ? (
                   <button
                     type="button"
                     onClick={() => setHome(selected)}
@@ -2002,7 +1895,7 @@ export function BharatMap() {
               </div>
             </div>
 
-            {selected.km === 0 && !fromPlace ? (
+            {selected.km === 0 ? (
               <p className="mt-4 px-4 font-display text-2xl leading-snug text-ink">
                 यह {selected.name} है। यहीं से हर जगह की दूरी नापी जा रही है।
               </p>
@@ -2017,7 +1910,7 @@ export function BharatMap() {
                         type="button"
                         onClick={() => setRoutePick(index)}
                         className={
-                          "min-w-0 flex-1 rounded-2xl border px-2 py-1.5 text-left " +
+                          "min-w-0 flex-1 rounded-xl border px-2 py-1.5 text-left " +
                           (routePick === index
                             ? "border-jaipur bg-jaipur text-paper"
                             : "border-line bg-paper text-ink")
@@ -2198,7 +2091,7 @@ export function BharatMap() {
       ) : null}
 
       {listOpen ? (
-        <section className="sheet-in absolute inset-x-0 bottom-0 z-30 flex max-h-[70%] flex-col rounded-t-card border border-line bg-paper-2 shadow-lg">
+        <section className="sheet-in absolute inset-x-0 bottom-0 z-30 flex max-h-[70%] flex-col rounded-t-[1.6rem] border border-[#eadfce] bg-[#fffaf6] shadow-[0_-16px_40px_rgb(30_26_22/0.16)]">
           <div className="flex items-center justify-between gap-3 px-4 pt-4 pb-2">
             <div>
               <h2 className="font-display text-2xl leading-none">नज़दीकी जगहें</h2>
