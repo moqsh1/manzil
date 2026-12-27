@@ -475,24 +475,6 @@ function stopsFromLabels(
     rows.push({ place: start, at: 0 });
     used.add(foldName(start.name));
   }
-  if (labels.expressway) {
-    const anchor = path[Math.min(path.length - 1, Math.max(1, Math.floor(path.length * 0.08)))];
-    rows.push({
-      place: {
-        id: `way-${labels.expressway}`,
-        name: `एक्सप्रेसवे · ${labels.expressway}`,
-        en: labels.expressway,
-        lat: anchor[0],
-        lng: anchor[1],
-        km: 0,
-        pop: 0,
-        tier: 3,
-        kind: "कस्बा",
-        state: stateHindiAt(anchor[0], anchor[1]),
-      },
-      at: 0.4,
-    });
-  }
   for (const spot of labels.spots) {
     const key = foldName(spot.name);
     if (used.has(key) || key === foldName(dest.name)) continue;
@@ -842,7 +824,7 @@ export function BharatMap() {
     if (!selected || typeof active !== "object" || active.path.length < 2) return [];
     if (!fromPlace && selected.km === 0) return [];
     const along = stopsAlong(active.path, places, selected, fromPlace, active.along ?? []);
-    if (!roadLabels?.spots.length && !roadLabels?.expressway) return along;
+    if (!roadLabels?.spots.length) return along;
     const labeled = stopsFromLabels(active.path, roadLabels, places, selected, fromPlace);
     return labeled.length >= 2 ? labeled : along;
   }, [selected, active, places, fromPlace, roadLabels, statesReady]);
@@ -2125,7 +2107,9 @@ export function BharatMap() {
                               : (nextLeg?.seconds ?? nextAlongSeconds);
                         if (km != null && nextKm != null) {
                           const delta = nextKm - km;
-                          hopKm = delta >= 1 ? delta : Math.max(0, nextAlongKm - (alongKm ?? 0));
+                          const alongHop = Math.max(0, nextAlongKm - (alongKm ?? 0));
+                          const hop = delta >= 1 ? delta : alongHop;
+                          hopKm = hop >= 1 ? hop : null;
                         }
                         if (seconds != null && nextSeconds != null) {
                           const delta = nextSeconds - seconds;
@@ -2165,7 +2149,7 @@ export function BharatMap() {
                               {index === 0 ? "शुरुआत" : index === stops.length - 1 ? "मंज़िल" : place.kind}
                               {place.state ? ` · ${place.state}` : ""}
                             </p>
-                            {next ? (
+                            {next && hopKm != null ? (
                               <p className="mt-0.5 text-[13px] leading-snug text-[#737373]">
                                 {hopKm != null
                                   ? `अगले स्थान ${next.place.name} से दूरी ${formatKm(hopKm)} किमी${hopSeconds != null ? ` · लगभग ${formatDrive(hopSeconds)}` : ""}`
