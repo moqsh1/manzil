@@ -1486,8 +1486,6 @@ export function BharatMap() {
             depth < 0.7 ? 0 : depth < 1.15 ? 1 : depth < 2.05 ? 2 : depth < 3 ? 3 : depth < 4.1 ? 4 : 5;
           const absoluteTier = zoom < 5.7 ? 1 : zoom < 7.3 ? 2 : zoom < 8.8 ? 3 : zoom < 10.2 ? 4 : 5;
           const shownTier = close ? Math.max(cityTier, absoluteTier) : cityTier;
-          const majorCity = (place: Place) =>
-            isCapital(place) || (place.tier <= shownTier && (place.kind === "शहर" || place.kind === "राजधानी"));
           const showSacred = sacredModeRef.current || close;
           const sacredTier = sacredModeRef.current
             ? zoom < indiaZoom + 1.4
@@ -1499,21 +1497,9 @@ export function BharatMap() {
           const mainCity = (place: Place) =>
             isCapital(place) || place.kind === "राजधानी" || (place.kind === "शहर" && place.tier <= 2);
           const bounds = map.getBounds().pad(0.3);
-          const showDot = (place: Place) => {
-            const pinned = marked(place.id) || place.km === 0;
-            if (pinned) return true;
-            if (place.id.startsWith("d:")) return false;
-            if (close && districtTownIds.has(place.id)) return false;
-            if (!bounds.contains([place.lat, place.lng])) return false;
-            if (place.kind === "धार्मिक") return showSacred && place.tier <= sacredTier;
-            if (sacredModeRef.current) return mainCity(place);
-            if (!close && !isCapital(place) && place.tier > shownTier) return false;
-            return place.tier <= shownTier || isCapital(place);
-          };
-          const want = new Set<string>();
-          for (const place of placesRef.current) {
-            if (!showDot(place)) continue;
-            want.add(place.id);
+          const labeledIds = new Set<string>();
+          const ensureDot = (place: Place) => {
+            labeledIds.add(place.id);
             let marker = markers.get(place.id);
             if (!marker) {
               marker = L.circleMarker([place.lat, place.lng], styleFor(place));
@@ -1523,13 +1509,7 @@ export function BharatMap() {
             } else {
               marker.setStyle(styleFor(place));
             }
-          }
-          for (const [id, marker] of markers) {
-            if (!want.has(id)) {
-              dots.removeLayer(marker);
-              markers.delete(id);
-            }
-          }
+          };
 
           labels.clearLayers();
           const size = map.getSize();
@@ -1648,7 +1628,9 @@ export function BharatMap() {
               bottom: slot.top + height,
             });
             shown += 1;
-            if (!forced && !(sacredModeRef.current && place.kind === "धार्मिक") && shown > 48) continue;
+            const labelCap = close ? 36 + Math.round(Math.max(0, zoom - 7) * 8) : 24;
+            if (!forced && !(sacredModeRef.current && place.kind === "धार्मिक") && shown > labelCap) continue;
+            ensureDot(place);
             const cls = [
               "place-label",
               place.kind === "धार्मिक"
@@ -1675,6 +1657,12 @@ export function BharatMap() {
             });
             label.on("click", () => chooseRef.current(place));
             label.addTo(labels);
+          }
+          for (const [id, marker] of markers) {
+            if (!labeledIds.has(id)) {
+              dots.removeLayer(marker);
+              markers.delete(id);
+            }
           }
           syncLine();
         };
