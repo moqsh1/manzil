@@ -159,6 +159,7 @@ async function googleDrive(
   lat: number,
   lng: number,
   fromName?: string,
+  via?: { name: string; lat: number; lng: number },
 ): Promise<Drive[] | null> {
   const named =
     fromName?.trim() ||
@@ -166,8 +167,10 @@ async function googleDrive(
   const fromMsg = named
     ? locationMessage(named)
     : locationMessage(`${fromLat},${fromLng}`, fromLat, fromLng);
+  const viaMsg = via ? `${locationMessage(via.name, via.lat, via.lng)}!` : "";
   const pb =
     `!${fromMsg}!` +
+    viaMsg +
     `${locationMessage(`${lat},${lng}`, lat, lng)}` +
     "!6m11!2m4!5m1!6e2!20e3!39b1!20m5!1e0!2e3!5e2!6b1!8b1";
   const url =
@@ -354,6 +357,54 @@ async function osrmDrive(fromLat: number, fromLng: number, lat: number, lng: num
   };
 }
 
+async function ensureMainRoad(
+  routes: Drive[],
+  fromLat: number,
+  fromLng: number,
+  lat: number,
+  lng: number,
+  fromName?: string,
+): Promise<Drive[]> {
+  if (!routes.length) return routes;
+  const span = haversineKm(fromLat, fromLng, lat, lng);
+  if (span < 80) return routes;
+  const { PLACES } = await import("@/data/places");
+  let via: { en: string; lat: number; lng: number; pop: number; line: number } | null = null;
+  for (const place of PLACES) {
+    if (place.kind !== "कस्बा" && place.kind !== "शहर" && place.kind !== "राजधानी") continue;
+    if (place.tier > 3) continue;
+    if (place.kind === "कस्बा" && place.pop < 15000) continue;
+    const line = projectOnPath(
+      [
+        [fromLat, fromLng],
+        [lat, lng],
+      ],
+      place.lat,
+      place.lng,
+    );
+    if (line.at < span * 0.18 || line.at > span * 0.82 || line.off > 35) continue;
+    const offRoute = Math.min(
+      ...routes.map((route) =>
+        projectOnPath(route.path.length > 2 ? route.path : [[fromLat, fromLng], [lat, lng]], place.lat, place.lng).off,
+      ),
+    );
+    if (offRoute < 18) continue;
+    if (!via || place.pop > via.pop || (place.pop === via.pop && line.off < via.line)) {
+      via = { en: place.en, lat: place.lat, lng: place.lng, pop: place.pop, line: line.off };
+    }
+  }
+  if (!via) return routes;
+  const extra = await googleDrive(fromLat, fromLng, lat, lng, fromName, {
+    name: `${via.en}, India`,
+    lat: via.lat,
+    lng: via.lng,
+  });
+  const road = extra?.find((route) => !/expy|expressway|\bNE\s?\d/i.test(route.via)) ?? extra?.[0];
+  if (!road || road.path.length < 3 || road.km > routes[0].km * 1.35) return routes;
+  if (routes.some((route) => route.via === road.via && Math.abs(route.km - road.km) < 12)) return routes;
+  return [routes[0], road, ...routes.slice(1, 2)];
+}
+
 async function nearestTownName(lat: number, lng: number) {
   const { PLACES } = await import("@/data/places");
   let best: { name: string; km: number } | null = null;
@@ -394,7 +445,8 @@ export const getGoogleRoad = createServerFn({ method: "POST" })
 
     const lat = Number(data.lat.toFixed(5));
     const lng = Number(data.lng.toFixed(5));
-    const routes = await googleDrive(fromLat, fromLng, lat, lng, data.fromName);
+    const listed = await googleDrive(fromLat, fromLng, lat, lng, data.fromName);
+    const routes = listed ? await ensureMainRoad(listed, fromLat, fromLng, lat, lng, data.fromName) : null;
     if (routes) {
       const plain = { ...routes[0], gapKm: null, near: null, routes };
       const road = data.shape ? await shapeRoad(plain, fromLat, fromLng, lat, lng, lat, lng) : plain;
