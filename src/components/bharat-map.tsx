@@ -430,6 +430,7 @@ export function BharatMap() {
     showRoute: (path: [number, number][], covered?: boolean) => void;
   } | null>(null);
   const [ready, setReady] = useState(false);
+  const [hintOn, setHintOn] = useState(true);
   const [failed, setFailed] = useState(false);
   const [query, setQuery] = useState("");
   const [endQuery, setEndQuery] = useState({ from: "", to: "" });
@@ -1417,6 +1418,10 @@ export function BharatMap() {
 
         map.on("moveend", sync);
         map.on("zoomend", sync);
+        map.on("zoomend", () => {
+          if (!map || Math.abs(map.getZoom() - indiaZoom) < 0.2) return;
+          setHintOn(false);
+        });
         syncRef.current = sync;
         if (!cancelled) setReady(true);
         sync();
@@ -1477,7 +1482,7 @@ export function BharatMap() {
           </svg>
         </div>
       ) : null}
-      {!ready && !failed ? (
+      {hintOn && !failed ? (
         <p className="pointer-events-none fixed inset-x-4 top-36 z-20 text-center text-sm font-semibold leading-snug text-ink">
           नक्शे पर ज़ूम करते जाएं और जगह के नाम पर टैप करें
         </p>
