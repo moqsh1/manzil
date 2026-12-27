@@ -369,7 +369,7 @@ async function ensureMainRoad(
   const span = haversineKm(fromLat, fromLng, lat, lng);
   if (span < 80) return routes;
   const { PLACES } = await import("@/data/places");
-  let via: { en: string; lat: number; lng: number; pop: number; line: number } | null = null;
+  const missed: { en: string; lat: number; lng: number; offRoute: number; pop: number }[] = [];
   for (const place of PLACES) {
     if (place.kind !== "कस्बा" && place.kind !== "शहर" && place.kind !== "राजधानी") continue;
     if (place.tier > 3) continue;
@@ -382,27 +382,30 @@ async function ensureMainRoad(
       place.lat,
       place.lng,
     );
-    if (line.at < span * 0.18 || line.at > span * 0.82 || line.off > 35) continue;
+    if (line.at < span * 0.18 || line.at > span * 0.82 || line.off > 40) continue;
     const offRoute = Math.min(
       ...routes.map((route) =>
         projectOnPath(route.path.length > 2 ? route.path : [[fromLat, fromLng], [lat, lng]], place.lat, place.lng).off,
       ),
     );
-    if (offRoute < 18) continue;
-    if (!via || place.pop > via.pop || (place.pop === via.pop && line.off < via.line)) {
-      via = { en: place.en, lat: place.lat, lng: place.lng, pop: place.pop, line: line.off };
-    }
+    if (offRoute < 25) continue;
+    missed.push({ en: place.en, lat: place.lat, lng: place.lng, offRoute, pop: place.pop });
   }
-  if (!via) return routes;
-  const extra = await googleDrive(fromLat, fromLng, lat, lng, fromName, {
-    name: `${via.en}, India`,
-    lat: via.lat,
-    lng: via.lng,
-  });
-  const road = extra?.find((route) => !/expy|expressway|\bNE\s?\d/i.test(route.via)) ?? extra?.[0];
-  if (!road || road.path.length < 3 || road.km > routes[0].km * 1.35) return routes;
-  if (routes.some((route) => route.via === road.via && Math.abs(route.km - road.km) < 12)) return routes;
-  return [road, routes[0], ...routes.slice(1, 2)];
+  missed.sort((a, b) => b.offRoute - a.offRoute || b.pop - a.pop);
+  const shortest = Math.min(...routes.map((route) => route.km));
+  for (const via of missed.slice(0, 3)) {
+    const extra = await googleDrive(fromLat, fromLng, lat, lng, fromName, {
+      name: `${via.en}, India`,
+      lat: via.lat,
+      lng: via.lng,
+    });
+    const road = extra?.find((route) => !isExpressway(route.via) && route.path.length >= 3);
+    if (!road || road.km > shortest * 1.4) continue;
+    if (projectOnPath(road.path, via.lat, via.lng).off > 15) continue;
+    if (routes.some((route) => route.via === road.via && Math.abs(route.km - road.km) < 12)) continue;
+    return [road, ...routes.slice(0, 2)];
+  }
+  return routes;
 }
 
 async function nearestTownName(lat: number, lng: number) {
