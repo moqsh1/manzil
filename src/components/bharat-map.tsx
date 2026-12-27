@@ -356,6 +356,111 @@ function foldName(value: string) {
     .replace(/pura$/i, "pur");
 }
 
+function consonants(value: string) {
+  return foldName(value)
+    .replace(/ं|ँ/g, "न")
+    .replace(/्/g, "")
+    .replace(/[ािीुूेैोौ]/g, "");
+}
+
+function namesClose(a: string, b: string) {
+  const left = consonants(a);
+  const right = consonants(b);
+  if (left.length < 3 || right.length < 3) return left === right && left.length > 0;
+  if (left === right) return true;
+  if (Math.abs(left.length - right.length) > 1) return false;
+  let i = 0;
+  let j = 0;
+  let edits = 0;
+  while (i < left.length && j < right.length) {
+    if (left[i] === right[j]) {
+      i += 1;
+      j += 1;
+      continue;
+    }
+    edits += 1;
+    if (edits > 1) return false;
+    if (left.length === right.length) {
+      i += 1;
+      j += 1;
+    } else if (left.length > right.length) i += 1;
+    else j += 1;
+  }
+  return true;
+}
+
+function hasHindi(value: string) {
+  return /[\u0900-\u097F]/.test(value);
+}
+
+type StateShape = {
+  hindi: string;
+  bbox: [number, number, number, number];
+  rings: [number, number][][];
+};
+
+let stateShapes: StateShape[] | null = null;
+
+function ringHits(lng: number, lat: number, ring: [number, number][]) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const yi = ring[i][1];
+    const yj = ring[j][1];
+    if ((yi > lat) === (yj > lat)) continue;
+    const xi = ring[i][0];
+    const xj = ring[j][0];
+    const cross = ((xj - xi) * (lat - yi)) / (yj - yi) + xi;
+    if (lng < cross) inside = !inside;
+  }
+  return inside;
+}
+
+function rememberStates(collection: { features: { properties?: { name?: string }; geometry?: { type?: string; coordinates?: unknown } }[] }) {
+  stateShapes = collection.features.flatMap((feature) => {
+    const english = feature.properties?.name ?? "";
+    const hindi = STATE_HI[english];
+    const geometry = feature.geometry;
+    if (!hindi || !geometry?.coordinates) return [];
+    const polygons =
+      geometry.type === "Polygon"
+        ? [geometry.coordinates as [number, number][][]]
+        : geometry.type === "MultiPolygon"
+          ? (geometry.coordinates as [number, number][][][])
+          : [];
+    const rings = polygons.flat();
+    let minLng = 180;
+    let minLat = 90;
+    let maxLng = -180;
+    let maxLat = -90;
+    for (const ring of rings) {
+      for (const [lng, lat] of ring) {
+        if (lng < minLng) minLng = lng;
+        if (lng > maxLng) maxLng = lng;
+        if (lat < minLat) minLat = lat;
+        if (lat > maxLat) maxLat = lat;
+      }
+    }
+    return [{ hindi, bbox: [minLng, minLat, maxLng, maxLat] as [number, number, number, number], rings }];
+  });
+}
+
+function stateHindiAt(lat: number, lng: number) {
+  if (!stateShapes) return "";
+  for (const state of stateShapes) {
+    const [minLng, minLat, maxLng, maxLat] = state.bbox;
+    if (lng < minLng || lng > maxLng || lat < minLat || lat > maxLat) continue;
+    let inside = false;
+    for (const ring of state.rings) if (ringHits(lng, lat, ring)) inside = !inside;
+    if (inside) return state.hindi;
+  }
+  return "";
+}
+
+outlinePromise.then((mod) => {
+  const collection = (mod as { default?: { features: { properties?: { name?: string }; geometry?: { type?: string; coordinates?: unknown } }[] } }).default ?? mod;
+  rememberStates(collection as { features: { properties?: { name?: string }; geometry?: { type?: string; coordinates?: unknown } }[] });
+});
+
 function stopsFromLabels(
   path: [number, number][],
   labels: RoadLabels,
@@ -383,7 +488,7 @@ function stopsFromLabels(
         pop: 0,
         tier: 3,
         kind: "कस्बा",
-        state: start?.state ?? "",
+        state: stateHindiAt(anchor[0], anchor[1]),
       },
       at: 0.4,
     });
@@ -392,17 +497,22 @@ function stopsFromLabels(
     const key = foldName(spot.name);
     if (used.has(key) || key === foldName(dest.name)) continue;
     let match: Place | null = null;
-    let matchKm = Infinity;
+    let matchScore = Infinity;
     for (const place of catalog) {
-      if (place.kind === "धार्मिक" || place.kind === "गाँव") continue;
-      const named = foldName(place.name) === key || foldName(place.en) === key;
-      if (!named) continue;
+      if (place.kind === "धार्मिक") continue;
       const km = haversineKm(spot.lat, spot.lng, place.lat, place.lng);
-      if (km < 12 && km < matchKm) {
+      if (km > 15) continue;
+      const exact = foldName(place.name) === key || foldName(place.en) === key;
+      const fuzzy = !exact && km <= 8 && namesClose(place.name, spot.name);
+      if (!exact && !fuzzy) continue;
+      const score = km + (exact ? 0 : 3);
+      if (score < matchScore) {
         match = place;
-        matchKm = km;
+        matchScore = score;
       }
     }
+    if (!match && !hasHindi(spot.name)) continue;
+    const located = stateHindiAt(spot.lat, spot.lng);
     const place =
       match ??
       ({
@@ -415,7 +525,7 @@ function stopsFromLabels(
         pop: 0,
         tier: 3,
         kind: "कस्बा",
-        state: start?.state ?? "",
+        state: located,
       } satisfies Place);
     used.add(key);
     rows.push({ place, at: Math.max(0.6, spot.at) });
@@ -561,6 +671,7 @@ export function BharatMap() {
   const [road, setRoad] = useState<RoadRoute | "none" | "loading" | "idle">("idle");
   const [routePick, setRoutePick] = useState(0);
   const [roadLabels, setRoadLabels] = useState<RoadLabels | null>(null);
+  const [statesReady, setStatesReady] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
   const roadCache = useRef(new Map<string, RoadRoute | "none">());
   const roadPathRef = useRef<[number, number][] | null>(null);
@@ -696,6 +807,16 @@ export function BharatMap() {
   }, [road, selected, fromPlace, pairMode]);
 
   useEffect(() => {
+    let live = true;
+    outlinePromise.then(() => {
+      if (live) setStatesReady(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  useEffect(() => {
     if (typeof active !== "object" || active.path.length < 2) {
       setRoadLabels(null);
       return;
@@ -724,7 +845,7 @@ export function BharatMap() {
     if (!roadLabels?.spots.length && !roadLabels?.expressway) return along;
     const labeled = stopsFromLabels(active.path, roadLabels, places, selected, fromPlace);
     return labeled.length >= 2 ? labeled : along;
-  }, [selected, active, places, fromPlace, roadLabels]);
+  }, [selected, active, places, fromPlace, roadLabels, statesReady]);
 
   useEffect(() => {
     if (typeof active !== "object" || stops.length < 2 || routePick > 0) return;
