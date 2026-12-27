@@ -1420,15 +1420,15 @@ export function BharatMap() {
         const hintPane = map.createPane("zoomHint");
         hintPane.style.zIndex = "620";
         hintPane.style.pointerEvents = "none";
-        const hint = L.marker([39.35, 73.15], {
+        const hint = L.marker([39.2, 82.7], {
           pane: "zoomHint",
           interactive: false,
           keyboard: false,
           icon: L.divIcon({
             className: "place-pin",
             html: `<span class="zoom-hint">(नक्शे पर ज़ूम करते जाएं और जगह के नाम पर टैप करें)</span>`,
-            iconSize: [0, 0],
-            iconAnchor: [0, 0],
+            iconSize: [560, 24],
+            iconAnchor: [280, 12],
           }),
         });
         const syncHint = () => {
