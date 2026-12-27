@@ -242,24 +242,29 @@ function formatKm(km: number) {
   return new Intl.NumberFormat("en-IN").format(km);
 }
 
-function placeReachKm(place: Place) {
-  const pop = place.pop || 0;
-  if (place.kind === "राजधानी" || (place.kind === "शहर" && place.tier <= 1)) {
-    if (pop >= 2000000) return 15;
-    if (pop >= 500000) return 11;
-    return 8;
-  }
-  if (place.kind === "शहर") {
-    if (pop >= 200000) return 7;
-    if (pop >= 50000) return 5.5;
-    return 4.5;
-  }
-  if (place.kind === "कस्बा") return pop >= 20000 ? 3.2 : 2.4;
-  if (place.kind === "तहसील") return 2.8;
+function onRoadKm(place: Place) {
+  if (place.kind === "राजधानी" || (place.kind === "शहर" && place.tier <= 1)) return 4;
+  if (place.kind === "शहर") return 3;
+  if (place.kind === "कस्बा" || place.kind === "तहसील") return 1.6;
   return 0;
 }
 
-function stopsAlong(path: [number, number][], places: Place[], dest: Place, origin: Place | null) {
+function googleSaid(place: Place, names: string[]) {
+  const en = place.en.trim().toLowerCase();
+  if (en.length < 4) return false;
+  return names.some((name) => {
+    const label = name.toLowerCase();
+    return label === en || label.endsWith(` ${en}`) || label.startsWith(`${en},`) || label.startsWith(`${en} `);
+  });
+}
+
+function stopsAlong(
+  path: [number, number][],
+  places: Place[],
+  dest: Place,
+  origin: Place | null,
+  named: string[] = [],
+) {
   const cum = [0];
   for (let i = 1; i < path.length; i++) {
     const dlat = (path[i][0] - path[i - 1][0]) * 111;
@@ -273,7 +278,8 @@ function stopsAlong(path: [number, number][], places: Place[], dest: Place, orig
     const town = place.kind === "कस्बा";
     const tehsil = place.kind === "तहसील";
     if (!major && !town && !tehsil && place.id !== dest.id) continue;
-    const limit = place.id === dest.id ? Math.max(placeReachKm(place), 8) : placeReachKm(place);
+    const said = googleSaid(place, named);
+    const limit = place.id === dest.id ? 12 : said ? 20 : onRoadKm(place);
     let bestOff = Infinity;
     let bestAt = 0;
     const py = place.lat * 111;
@@ -491,9 +497,9 @@ export function BharatMap() {
     if (typeof road !== "object") return road;
     const list = road.routes?.length
       ? road.routes
-      : [{ km: road.km, seconds: road.seconds, via: road.via, path: road.path }];
+      : [{ km: road.km, seconds: road.seconds, via: road.via, path: road.path, along: road.along }];
     const pick = list[Math.min(routePick, list.length - 1)] ?? list[0];
-    return { ...road, km: pick.km, seconds: pick.seconds, via: pick.via, path: pick.path, routes: list };
+    return { ...road, km: pick.km, seconds: pick.seconds, via: pick.via, path: pick.path, along: pick.along ?? [], routes: list };
   }, [road, routePick]);
 
   useEffect(() => {
@@ -598,7 +604,7 @@ export function BharatMap() {
   const stops = useMemo(() => {
     if (!selected || typeof active !== "object" || active.path.length < 2) return [];
     if (!fromPlace && selected.km === 0) return [];
-    return stopsAlong(active.path, places, selected, fromPlace);
+    return stopsAlong(active.path, places, selected, fromPlace, active.along ?? []);
   }, [selected, active, places, fromPlace]);
 
   useEffect(() => {

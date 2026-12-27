@@ -7,13 +7,14 @@ export type GoogleRoad = {
   gapKm: number | null;
   near: string | null;
   path: [number, number][];
-  routes: { km: number; seconds: number; via: string; path: [number, number][] }[];
+  along?: string[];
+  routes: { km: number; seconds: number; via: string; path: [number, number][]; along?: string[] }[];
   shaped?: boolean;
   fallback?: boolean;
 };
 
 type Input = { lat: number; lng: number; fromLat?: number; fromLng?: number; fromName?: string; shape?: boolean };
-type Drive = { km: number; seconds: number; via: string; path: [number, number][] };
+type Drive = { km: number; seconds: number; via: string; path: [number, number][]; along: string[] };
 type Snap = { lat: number; lng: number; gapKm: number };
 
 const JAIPUR = { lat: 26.9124, lng: 75.7873 };
@@ -49,14 +50,14 @@ function routePath(
   const mark = /maneuver\\u003d'[A-Z_]+'/g;
   let match: RegExpExecArray | null;
   while ((match = mark.exec(text))) {
-    const window = text.slice(match.index, match.index + 2200);
+    const window = text.slice(match.index, match.index + 4000);
     const coords = [...window.matchAll(/\[null,null,(-?\d{1,2}\.\d+),(-?\d{2,3}\.\d+)\]/g)];
     for (const hit of coords) {
       const point: [number, number] = [Number(hit[1]), Number(hit[2])];
       if (point[0] < 6 || point[0] > 38 || point[1] < 68 || point[1] > 98) continue;
       const prev = pts[pts.length - 1];
-      if (Math.hypot(prev[0] - point[0], prev[1] - point[1]) < 0.012) continue;
-      if (haversineKm(prev[0], prev[1], point[0], point[1]) > 90) continue;
+      if (Math.hypot(prev[0] - point[0], prev[1] - point[1]) < 0.004) continue;
+      if (haversineKm(prev[0], prev[1], point[0], point[1]) > 140) continue;
       const prevOut = haversineKm(fromLat, fromLng, prev[0], prev[1]);
       const nextOut = haversineKm(fromLat, fromLng, point[0], point[1]);
       if (pts.length > 3 && nextOut + 25 < prevOut) continue;
@@ -74,6 +75,28 @@ function routePath(
     return slim;
   }
   return pts.length > 2 ? pts : [];
+}
+
+function routePlaces(text: string) {
+  const names: string[] = [];
+  const seen = new Set<string>();
+  const re = /\[2,\[" in "\]\],\[2,\["([^"\\]{2,80})"\]\]/g;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(text))) {
+    for (const part of match[1].split(",")) {
+      const name = part
+        .replace(/\(.*?\)/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (name.length < 3) continue;
+      if (/^(NH|NE|SH)\b|Hwy|Expy|Road|Rd\b|Marg|Path|Underpass|Colony|Nagar GPRA/i.test(name)) continue;
+      const key = name.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      names.push(name);
+    }
+  }
+  return names;
 }
 
 function parseRoutes(raw: string, fromLat: number, fromLng: number, lat: number, lng: number): Drive[] {
@@ -98,7 +121,7 @@ function parseRoutes(raw: string, fromLat: number, fromLng: number, lat: number,
     const live = slice.match(/\[\[(\d{3,7}),"\d+ hr/);
     const seconds = live ? Number(live[1]) : row.seconds;
     const km = row.labelKm >= 10 ? Math.round(row.labelKm) : Math.round(row.labelKm * 10) / 10;
-    return { km, seconds, via: row.via, path: routePath(slice, fromLat, fromLng, lat, lng) };
+    return { km, seconds, via: row.via, path: routePath(slice, fromLat, fromLng, lat, lng), along: routePlaces(slice) };
   }).filter((row) => row.km > 0 && row.seconds > 0);
 }
 
@@ -231,6 +254,42 @@ async function roadShape(
   return slim;
 }
 
+async function followGooglePath(points: [number, number][]): Promise<[number, number][] | null> {
+  if (points.length < 2) return null;
+  const maxVia = 28;
+  const slim =
+    points.length <= maxVia
+      ? points.slice()
+      : Array.from({ length: maxVia }, (_, index) => points[Math.round((index * (points.length - 1)) / (maxVia - 1))]);
+  slim[0] = points[0];
+  slim[slim.length - 1] = points[points.length - 1];
+  const coord = slim.map(([pointLat, pointLng]) => `${pointLng.toFixed(5)},${pointLat.toFixed(5)}`).join(";");
+  const url =
+    "https://router.project-osrm.org/route/v1/driving/" +
+    `${coord}?overview=full&geometries=geojson`;
+  const response = await fetch(url, { signal: AbortSignal.timeout(12000) });
+  if (!response.ok) return null;
+  const data = (await response.json()) as {
+    code?: string;
+    routes?: { geometry?: { coordinates?: [number, number][] } }[];
+  };
+  const coords = data.code === "Ok" ? data.routes?.[0]?.geometry?.coordinates : undefined;
+  if (!coords || coords.length < 2) return null;
+  const pts = coords
+    .map(([pointLng, pointLat]) => [Number(pointLat.toFixed(5)), Number(pointLng.toFixed(5))] as [number, number])
+    .filter((point) => point[0] >= 6 && point[0] <= 38 && point[1] >= 68 && point[1] <= 98);
+  if (pts.length < 2) return null;
+  const max = 480;
+  const path =
+    pts.length <= max
+      ? pts
+      : Array.from({ length: max }, (_, index) => pts[Math.round((index * (pts.length - 1)) / (max - 1))]);
+  path[0] = [Number(slim[0][0].toFixed(5)), Number(slim[0][1].toFixed(5))];
+  const end = slim[slim.length - 1];
+  path[path.length - 1] = [Number(end[0].toFixed(5)), Number(end[1].toFixed(5))];
+  return path;
+}
+
 async function shapeRoad(
   road: GoogleRoad,
   fromLat: number,
@@ -240,14 +299,25 @@ async function shapeRoad(
   endLat: number,
   endLng: number,
 ) {
-  const shape = await roadShape(fromLat, fromLng, roadLat, roadLng);
-  if (!shape) return road;
+  const routes = [];
+  for (const route of road.routes) {
+    const base = route.path.length > 2 ? route.path : road.path;
+    const shape = await followGooglePath(base);
+    routes.push(shape ? { ...route, path: shape } : route);
+  }
+  const shaped = routes[0]?.path ?? road.path;
   const end: [number, number] = [Number(endLat.toFixed(5)), Number(endLng.toFixed(5))];
-  const last = shape[shape.length - 1];
-  if (Math.hypot(last[0] - end[0], last[1] - end[1]) > 0.004) shape.push(end);
-  else shape[shape.length - 1] = end;
-  const routes = road.routes.map((route, index) => (index === 0 ? { ...route, path: shape } : route));
-  return { ...road, path: shape, routes, shaped: true };
+  if (shaped.length > 1) {
+    const last = shaped[shaped.length - 1];
+    if (Math.hypot(last[0] - end[0], last[1] - end[1]) > 0.004) shaped.push(end);
+    else shaped[shaped.length - 1] = end;
+    if (Math.hypot(shaped[0][0] - fromLat, shaped[0][1] - fromLng) > 0.004) {
+      shaped[0] = [Number(fromLat.toFixed(5)), Number(fromLng.toFixed(5))];
+    }
+  }
+  void roadLat;
+  void roadLng;
+  return { ...road, path: shaped, routes, shaped: shaped.length > 2 };
 }
 
 async function osrmDrive(fromLat: number, fromLng: number, lat: number, lng: number): Promise<Drive | null> {
@@ -280,6 +350,7 @@ async function osrmDrive(fromLat: number, fromLng: number, lat: number, lng: num
     seconds: Math.max(60, Math.round(route.duration)),
     via: "",
     path,
+    along: [],
   };
 }
 
