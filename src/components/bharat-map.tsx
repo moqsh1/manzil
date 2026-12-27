@@ -430,7 +430,6 @@ export function BharatMap() {
     showRoute: (path: [number, number][], covered?: boolean) => void;
   } | null>(null);
   const [ready, setReady] = useState(false);
-  const [hintOn, setHintOn] = useState(true);
   const [failed, setFailed] = useState(false);
   const [query, setQuery] = useState("");
   const [endQuery, setEndQuery] = useState({ from: "", to: "" });
@@ -1418,10 +1417,28 @@ export function BharatMap() {
 
         map.on("moveend", sync);
         map.on("zoomend", sync);
-        map.on("zoomend", () => {
-          if (!map || Math.abs(map.getZoom() - indiaZoom) < 0.2) return;
-          setHintOn(false);
+        const hintPane = map.createPane("zoomHint");
+        hintPane.style.zIndex = "620";
+        hintPane.style.pointerEvents = "none";
+        const hint = L.marker([39.35, 73.15], {
+          pane: "zoomHint",
+          interactive: false,
+          keyboard: false,
+          icon: L.divIcon({
+            className: "place-pin",
+            html: `<span class="zoom-hint">(नक्शे पर ज़ूम करते जाएं और जगह के नाम पर टैप करें)</span>`,
+            iconSize: [0, 0],
+            iconAnchor: [0, 0],
+          }),
         });
+        const syncHint = () => {
+          if (!map) return;
+          const home = Math.abs(map.getZoom() - indiaZoom) < 0.35;
+          if (home) hint.addTo(map);
+          else map.removeLayer(hint);
+        };
+        map.on("zoomend", syncHint);
+        syncHint();
         syncRef.current = sync;
         if (!cancelled) setReady(true);
         sync();
@@ -1481,11 +1498,6 @@ export function BharatMap() {
             <path d={INDIA_SKETCH} fill="#f3eee4" stroke="#7a1230" strokeWidth="3.2" />
           </svg>
         </div>
-      ) : null}
-      {hintOn && !failed ? (
-        <p className="pointer-events-none fixed inset-x-4 top-36 z-20 text-center text-sm font-semibold leading-snug text-ink">
-          नक्शे पर ज़ूम करते जाएं और जगह के नाम पर टैप करें
-        </p>
       ) : null}
 
       <header className="fixed inset-x-0 top-0 z-30 px-2 pt-3">

@@ -68,6 +68,22 @@
   display: none;
 }
 
+.zoom-hint {
+  display: block;
+  width: max-content;
+  max-width: 15rem;
+  transform: translate(-50%, -50%);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--color-paper) 90%, transparent);
+  padding: 3px 8px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.35;
+  color: var(--color-ink);
+  white-space: normal;
+}
+
 .leaflet-bar {
   border: 1px solid var(--color-line);
   box-shadow: none;
