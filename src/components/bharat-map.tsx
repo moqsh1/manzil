@@ -242,6 +242,12 @@ function formatKm(km: number) {
   return new Intl.NumberFormat("en-IN").format(km);
 }
 
+function englishName(place: { name: string; en: string }) {
+  const en = place.en.trim();
+  if (!en || en === place.name || /[\u0900-\u097F]/.test(en)) return "";
+  return en;
+}
+
 function onRoadKm(place: Place) {
   if (place.kind === "राजधानी" || (place.kind === "शहर" && place.tier <= 1)) return 4;
   if (place.kind === "शहर") return 3;
@@ -2030,6 +2036,8 @@ export function BharatMap() {
                             delta >= 30 ? delta : Math.max(0, nextAlongSeconds - (alongSeconds ?? 0));
                         }
                       }
+                      const english = englishName(place);
+                      const nextEnglish = next ? englishName(next.place) : "";
                       return (
                         <li key={place.id} className="flex gap-3">
                           <div className="flex w-4 shrink-0 flex-col items-center">
@@ -2044,6 +2052,9 @@ export function BharatMap() {
                           <div className={index < stops.length - 1 ? "min-w-0 pb-3" : "min-w-0"}>
                             <p className="text-base font-semibold leading-tight text-ink">
                               {place.name}
+                              {english ? (
+                                <span className="ml-1 font-medium text-[#6b645c]">{english}</span>
+                              ) : null}
                               {km != null ? (
                                 <>
                                   <span className="font-medium text-jaipur"> ({formatKm(km)} किमी)</span>
@@ -2065,7 +2076,7 @@ export function BharatMap() {
                             {next && hopKm != null ? (
                               <p className="mt-0.5 text-[13px] leading-snug text-[#737373]">
                                 {hopKm != null
-                                  ? `अगले स्थान ${next.place.name} से दूरी ${formatKm(hopKm)} किमी${hopSeconds != null ? ` · लगभग ${formatDrive(hopSeconds)}` : ""}`
+                                  ? `अगले स्थान ${next.place.name}${nextEnglish ? ` ${nextEnglish}` : ""} से दूरी ${formatKm(hopKm)} किमी${hopSeconds != null ? ` · लगभग ${formatDrive(hopSeconds)}` : ""}`
                                   : `अगले स्थान ${next.place.name} से दूरी …`}
                               </p>
                             ) : null}
