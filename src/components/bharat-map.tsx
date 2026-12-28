@@ -406,8 +406,11 @@ function stopsAlong(
     const major = place.kind === "शहर" || place.kind === "राजधानी";
     const town = place.kind === "कस्बा";
     const tehsil = place.kind === "तहसील";
-    if (!major && !town && !tehsil && place.id !== dest.id) continue;
-    const limit = place.id === dest.id ? 12 : onRoadKm(place);
+    const village = place.kind === "गाँव" && place.pop >= 6000;
+    if (!major && !town && !tehsil && !village && place.id !== dest.id) continue;
+    const roadEnd = cum[cum.length - 1];
+    const smallDest = dest.kind === "गाँव" || dest.kind === "कस्बा" || dest.pop < 20000;
+    const limit = place.id === dest.id ? 12 : village ? 3 : onRoadKm(place);
     let bestOff = Infinity;
     let bestAt = 0;
     const py = place.lat * 111;
@@ -434,7 +437,17 @@ function stopsAlong(
         bestAt = cum[i - 1] + t * Math.hypot(dx, dy);
       }
     }
-    if (bestOff > limit) continue;
+    if (bestOff > limit) {
+      const approach =
+        smallDest &&
+        place.pop >= 6000 &&
+        bestOff <= 12 &&
+        bestAt > roadEnd - 45 &&
+        bestAt < roadEnd - 4 &&
+        place.kind !== "पर्यटन" &&
+        place.kind !== "धार्मिक";
+      if (!approach) continue;
+    }
     hits.push({ place, at: bestAt, off: bestOff });
   }
   const roadEnd = cum[cum.length - 1];
@@ -725,25 +738,8 @@ function stopsFromGoogle(
       matchKm = km;
     }
     used.add(key);
-    if (match) {
-      rows.push({ place: match, at: row.at });
-      continue;
-    }
-    rows.push({
-      place: {
-        id: `gmark-${row.mark.lat.toFixed(3)}-${row.mark.lng.toFixed(3)}`,
-        name: row.mark.name,
-        en: "",
-        lat: row.mark.lat,
-        lng: row.mark.lng,
-        km: 0,
-        pop: 0,
-        tier: 3,
-        kind: "कस्बा",
-        state: stateHindiAt(row.mark.lat, row.mark.lng),
-      },
-      at: row.at,
-    });
+    if (!match || !hasHindi(match.name)) continue;
+    rows.push({ place: match, at: row.at });
   }
   const endAt = path.reduce((sum, point, index) => {
     if (index === 0) return 0;
