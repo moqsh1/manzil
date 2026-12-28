@@ -19,6 +19,11 @@ type Snap = { lat: number; lng: number; gapKm: number };
 
 const JAIPUR = { lat: 26.9124, lng: 75.7873 };
 const cache = new Map<string, GoogleRoad | null>();
+const kmCache = new Map<string, number>();
+
+function kmKey(fromLat: number, fromLng: number, lat: number, lng: number) {
+  return `${fromLat.toFixed(3)},${fromLng.toFixed(3)}>${lat.toFixed(3)},${lng.toFixed(3)}`;
+}
 
 function locationMessage(query: string, lat?: number, lng?: number) {
   const tokens = [`1s${query}`];
@@ -189,6 +194,61 @@ async function googleDrive(
   if (!response.ok) return null;
   const routes = parseRoutes(await readRoutes(response), fromLat, fromLng, lat, lng);
   return routes.length ? routes : null;
+}
+
+async function googleFirstKm(
+  fromLat: number,
+  fromLng: number,
+  lat: number,
+  lng: number,
+  fromName?: string,
+): Promise<number | null> {
+  const named =
+    fromName?.trim() ||
+    (haversineKm(fromLat, fromLng, JAIPUR.lat, JAIPUR.lng) < 1 ? "Jaipur, Rajasthan, India" : "");
+  const fromMsg = named
+    ? locationMessage(named)
+    : locationMessage(`${fromLat},${fromLng}`, fromLat, fromLng);
+  const pb =
+    `!${fromMsg}!` +
+    `${locationMessage(`${lat},${lng}`, lat, lng)}` +
+    "!6m11!2m4!5m1!6e2!20e3!39b1!20m5!1e0!2e3!5e2!6b1!8b1";
+  const url =
+    "https://www.google.com/maps/preview/directions?" +
+    new URLSearchParams({ authuser: "0", hl: "en", gl: "in", pb }).toString();
+  const response = await fetch(url, {
+    headers: {
+      Accept: "*/*",
+      "Accept-Language": "en-IN,en;q=0.9",
+      Referer: "https://www.google.com/maps/",
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    },
+    signal: AbortSignal.timeout(7000),
+  });
+  if (!response.ok) return null;
+  const reader = response.body?.getReader();
+  if (!reader) return null;
+  const decoder = new TextDecoder();
+  let text = "";
+  let bytes = 0;
+  const re = /\[(\d{4,8}),"([0-9,.]+) km"/;
+  while (bytes < 240_000) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    bytes += value.byteLength;
+    text += decoder.decode(value, { stream: true });
+    const hit = re.exec(text);
+    if (!hit) continue;
+    const seconds = Number(hit[1]);
+    const labelKm = Number(hit[2].replace(/,/g, ""));
+    await reader.cancel().catch(() => undefined);
+    if (!Number.isFinite(labelKm) || labelKm < 1 || labelKm > 6000) return null;
+    if (!Number.isFinite(seconds) || seconds < 60) return null;
+    return labelKm >= 10 ? Math.round(labelKm) : Math.round(labelKm * 10) / 10;
+  }
+  await reader.cancel().catch(() => undefined);
+  return null;
 }
 
 async function osrmSnap(fromLat: number, fromLng: number, lat: number, lng: number): Promise<Snap | null> {
@@ -456,6 +516,7 @@ export const getGoogleRoad = createServerFn({ method: "POST" })
       const plain = { ...routes[0], gapKm: null, near: null, routes };
       const road = data.shape ? await shapeRoad(plain, fromLat, fromLng, lat, lng, lat, lng) : plain;
       cache.set(key, road);
+      kmCache.set(kmKey(fromLat, fromLng, lat, lng), road.km);
       return road;
     }
 
@@ -492,7 +553,40 @@ export const getGoogleRoad = createServerFn({ method: "POST" })
       ? await shapeRoad(plain, fromLat, fromLng, destLat, destLng, lat, lng)
       : plain;
     cache.set(key, road);
+    kmCache.set(kmKey(fromLat, fromLng, lat, lng), road.km);
     return road;
+  });
+
+export const getRoadKms = createServerFn({ method: "POST" })
+  .validator((input: { fromLat: number; fromLng: number; fromName?: string; points: { id: string; lat: number; lng: number }[] }) => {
+    const ok = (lat: number, lng: number) => lat >= 6 && lat <= 38 && lng >= 68 && lng <= 98;
+    if (!input || typeof input.fromLat !== "number" || typeof input.fromLng !== "number" || !ok(input.fromLat, input.fromLng)) {
+      throw new Error("स्थान मान्य नहीं है");
+    }
+    if (!Array.isArray(input.points)) throw new Error("स्थान मान्य नहीं है");
+    const points = input.points
+      .filter((point) => point && typeof point.id === "string" && ok(point.lat, point.lng))
+      .slice(0, 8)
+      .map((point) => ({ id: point.id.slice(0, 80), lat: point.lat, lng: point.lng }));
+    return {
+      fromLat: input.fromLat,
+      fromLng: input.fromLng,
+      fromName: typeof input.fromName === "string" ? input.fromName.slice(0, 140) : undefined,
+      points,
+    };
+  })
+  .handler(async ({ data }) => {
+    const rows = await Promise.all(
+      data.points.map(async (point) => {
+        const key = kmKey(data.fromLat, data.fromLng, point.lat, point.lng);
+        const saved = kmCache.get(key);
+        if (saved) return { id: point.id, km: saved };
+        const km = await googleFirstKm(data.fromLat, data.fromLng, point.lat, point.lng, data.fromName);
+        if (km) kmCache.set(key, km);
+        return { id: point.id, km: km ?? null };
+      }),
+    );
+    return rows;
   });
 
 export type RoadSpot = { name: string; en: string; lat: number; lng: number; at: number };

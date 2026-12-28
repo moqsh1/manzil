@@ -3,7 +3,7 @@ import { ArrowUp, Clock, List, Map as MapIcon, Search, X } from "lucide-react";
 import type { Place } from "@/data/places";
 import { INDIA_SKETCH, INDIA_SKETCH_BOX } from "@/data/india-sketch";
 import districtHi from "@/data/district-hi.json";
-import { getGoogleRoad, placesAlongRoad, type GoogleRoad, type RoadLabels } from "@/lib/google-road";
+import { getGoogleRoad, getRoadKms, placesAlongRoad, type GoogleRoad, type RoadLabels } from "@/lib/google-road";
 
 const leafletPromise = typeof window === "undefined" ? null : import("leaflet");
 const outlinePromise = import("@/data/india-outline.json");
@@ -779,6 +779,7 @@ export function BharatMap() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [listOpen, setListOpen] = useState(false);
+  const [listRoad, setListRoad] = useState<Record<string, number>>({});
   const [sacredMode, setSacredMode] = useState(false);
   const [filter, setFilter] = useState<Filter>("सभी");
   const [limit, setLimit] = useState(40);
@@ -992,6 +993,48 @@ export function BharatMap() {
                     : places.filter((place) => place.kind !== "तहसील" && place.kind !== "गाँव");
     return rows.slice().sort((a, b) => a.km - b.km || a.name.localeCompare(b.name, "hi"));
   }, [filter, places]);
+
+  useEffect(() => {
+    if (!listOpen || !home) return;
+    const origin = home;
+    const missing = listed
+      .slice(0, limit)
+      .filter((place) => place.id !== origin.id && listRoad[`${origin.id}>${place.id}`] == null)
+      .slice(0, 8);
+    if (!missing.length) return;
+    let stop = false;
+    getRoadKms({
+      data: {
+        fromLat: origin.lat,
+        fromLng: origin.lng,
+        fromName: placeQuery(origin),
+        points: missing.map((place) => ({ id: place.id, lat: place.lat, lng: place.lng })),
+      },
+    })
+      .then((rows) => {
+        if (stop) return;
+        setListRoad((prev) => {
+          const next = { ...prev };
+          const got = new Set(rows.map((row) => row.id));
+          for (const row of rows) next[`${origin.id}>${row.id}`] = row.km && row.km > 0 ? row.km : -1;
+          for (const place of missing) {
+            if (!got.has(place.id)) next[`${origin.id}>${place.id}`] = -1;
+          }
+          return next;
+        });
+      })
+      .catch(() => {
+        if (stop) return;
+        setListRoad((prev) => {
+          const next = { ...prev };
+          for (const place of missing) next[`${origin.id}>${place.id}`] = prev[`${origin.id}>${place.id}`] ?? -1;
+          return next;
+        });
+      });
+    return () => {
+      stop = true;
+    };
+  }, [listOpen, home, listed, limit, listRoad]);
 
   function searchPlaces(text: string) {
     const trimmed = text.trim();
@@ -2165,7 +2208,7 @@ export function BharatMap() {
           <div className="flex shrink-0 items-center justify-between gap-3 px-4 pt-4 pb-2">
             <div>
               <h2 className="font-display text-2xl leading-none">नज़दीकी जगहें</h2>
-              <p className="mt-1 text-xs text-muted">{home?.name ?? "जयपुर"} से दूरी के क्रम में</p>
+              <p className="mt-1 text-xs text-muted">किलोमीटर सड़क मार्ग के हैं</p>
             </div>
             <button
               type="button"
@@ -2219,8 +2262,22 @@ export function BharatMap() {
                         {place.state} · {place.kind}
                       </span>
                     </span>
-                    <span className="shrink-0 text-sm font-semibold text-jaipur">
-                      {place.km === 0 ? "यहीं" : `${formatKm(place.km)} किमी`}
+                    <span
+                      className={
+                        "shrink-0 text-right text-sm font-semibold " +
+                        (place.km === 0 || (home != null && (listRoad[`${home.id}>${place.id}`] ?? 0) > 0)
+                          ? "text-jaipur"
+                          : "text-muted")
+                      }
+                    >
+                      {place.km === 0
+                        ? "यहीं"
+                        : (() => {
+                            const road = home ? listRoad[`${home.id}>${place.id}`] : undefined;
+                            if (road && road > 0) return `${formatKm(road)} किमी`;
+                            if (road === -1) return `${formatKm(place.km)} सीधी`;
+                            return "…";
+                          })()}
                     </span>
                   </button>
                 </li>
