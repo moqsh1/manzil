@@ -270,7 +270,7 @@ async function followGooglePath(points: [number, number][]): Promise<[number, nu
   const url =
     "https://router.project-osrm.org/route/v1/driving/" +
     `${coord}?overview=full&geometries=geojson`;
-  const response = await fetch(url, { signal: AbortSignal.timeout(12000) });
+  const response = await fetch(url, { signal: AbortSignal.timeout(7000) });
   if (!response.ok) return null;
   const data = (await response.json()) as {
     code?: string;
@@ -302,12 +302,13 @@ async function shapeRoad(
   endLat: number,
   endLng: number,
 ) {
-  const routes = [];
-  for (const route of road.routes) {
-    const base = route.path.length > 2 ? route.path : road.path;
-    const shape = await followGooglePath(base);
-    routes.push(shape ? { ...route, path: shape } : route);
-  }
+  const routes = await Promise.all(
+    road.routes.map(async (route) => {
+      const base = route.path.length > 2 ? route.path : road.path;
+      const shape = await followGooglePath(base);
+      return shape ? { ...route, path: shape } : route;
+    }),
+  );
   const shaped = routes[0]?.path ?? road.path;
   const end: [number, number] = [Number(endLat.toFixed(5)), Number(endLng.toFixed(5))];
   if (shaped.length > 1) {
@@ -368,6 +369,7 @@ async function ensureMainRoad(
   if (!routes.length) return routes;
   const span = haversineKm(fromLat, fromLng, lat, lng);
   if (span < 80) return routes;
+  if (routes.some((route) => route.via && !isExpressway(route.via))) return routes;
   const { PLACES } = await import("@/data/places");
   const missed: { en: string; lat: number; lng: number; offRoute: number; pop: number }[] = [];
   for (const place of PLACES) {
@@ -393,7 +395,7 @@ async function ensureMainRoad(
   }
   missed.sort((a, b) => b.offRoute - a.offRoute || b.pop - a.pop);
   const shortest = Math.min(...routes.map((route) => route.km));
-  for (const via of missed.slice(0, 3)) {
+  for (const via of missed.slice(0, 1)) {
     const extra = await googleDrive(fromLat, fromLng, lat, lng, fromName, {
       name: `${via.en}, India`,
       lat: via.lat,
@@ -493,7 +495,7 @@ export const getGoogleRoad = createServerFn({ method: "POST" })
     return road;
   });
 
-export type RoadSpot = { name: string; lat: number; lng: number; at: number };
+export type RoadSpot = { name: string; en: string; lat: number; lng: number; at: number };
 
 export type RoadLabels = { expressway: string | null; spots: RoadSpot[] };
 
@@ -577,7 +579,7 @@ async function overpassPlaces(samples: [number, number][]) {
         "Content-Type": "text/plain;charset=UTF-8",
         "User-Agent": "manzil-map/1.0",
       },
-      signal: AbortSignal.timeout(22000),
+      signal: AbortSignal.timeout(9000),
     });
     if (response.status === 429 && attempt === 0) {
       await new Promise((resolve) => setTimeout(resolve, 1600));
@@ -612,7 +614,7 @@ export const placesAlongRoad = createServerFn({ method: "POST" })
     const saved = labelCache.get(key);
     if (saved) return saved;
     const expressway = isExpressway(data.via);
-    const samples = samplePath(data.path, expressway ? 14 : 10, 36);
+    const samples = samplePath(data.path, expressway ? 16 : 12, 24);
     let elements: { lat?: number; lon?: number; tags?: Record<string, string> }[] = [];
     try {
       elements = await overpassPlaces(samples);
@@ -622,13 +624,15 @@ export const placesAlongRoad = createServerFn({ method: "POST" })
     }
     const townLimit = expressway ? 8 : 3.5;
     const villageLimit = expressway ? 1.4 : 0.9;
-    const hits: { name: string; lat: number; lng: number; at: number; off: number; rank: number }[] = [];
+    const hits: { name: string; en: string; lat: number; lng: number; at: number; off: number; rank: number }[] = [];
     const seen = new Set<string>();
     for (const el of elements) {
       if (typeof el.lat !== "number" || typeof el.lon !== "number") continue;
       const tags = el.tags ?? {};
       const kind = tags.place ?? "";
       const name = (tags["name:hi"] || tags.name || "").trim();
+      const latin = (tags["name:en"] || "").trim();
+      const en = latin && !/[\u0900-\u097F]/.test(latin) ? latin : "";
       if (!name || skipSpotName(name)) continue;
       const id = name.toLowerCase();
       if (seen.has(id)) continue;
@@ -637,7 +641,7 @@ export const placesAlongRoad = createServerFn({ method: "POST" })
       const limit = rank <= 1 ? townLimit : villageLimit;
       if (spot.off > limit) continue;
       seen.add(id);
-      hits.push({ name, lat: el.lat, lng: el.lon, at: spot.at, off: spot.off, rank });
+      hits.push({ name, en, lat: el.lat, lng: el.lon, at: spot.at, off: spot.off, rank });
     }
     hits.sort((a, b) => a.at - b.at || a.rank - b.rank || a.off - b.off);
     const kept: typeof hits = [];
@@ -661,7 +665,7 @@ export const placesAlongRoad = createServerFn({ method: "POST" })
     }
     const result = {
       expressway: expresswayTitle(data.via),
-      spots: kept.map((hit) => ({ name: hit.name, lat: hit.lat, lng: hit.lng, at: hit.at })),
+      spots: kept.map((hit) => ({ name: hit.name, en: hit.en, lat: hit.lat, lng: hit.lng, at: hit.at })),
     };
     labelCache.set(key, result);
     return result;

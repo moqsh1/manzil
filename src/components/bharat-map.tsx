@@ -242,10 +242,133 @@ function formatKm(km: number) {
   return new Intl.NumberFormat("en-IN").format(km);
 }
 
+const HI_VOWEL: Record<string, string> = {
+  अ: "a",
+  आ: "a",
+  इ: "i",
+  ई: "i",
+  उ: "u",
+  ऊ: "u",
+  ऋ: "ri",
+  ए: "e",
+  ऐ: "ai",
+  ओ: "o",
+  औ: "au",
+};
+const HI_CONS: Record<string, string> = {
+  क: "k",
+  ख: "kh",
+  ग: "g",
+  घ: "gh",
+  ङ: "n",
+  च: "ch",
+  छ: "chh",
+  ज: "j",
+  झ: "jh",
+  ञ: "n",
+  ट: "t",
+  ठ: "th",
+  ड: "d",
+  ढ: "dh",
+  ण: "n",
+  त: "t",
+  थ: "th",
+  द: "d",
+  ध: "dh",
+  न: "n",
+  प: "p",
+  फ: "ph",
+  ब: "b",
+  भ: "bh",
+  म: "m",
+  य: "y",
+  र: "r",
+  ल: "l",
+  व: "v",
+  श: "sh",
+  ष: "sh",
+  स: "s",
+  ह: "h",
+  ळ: "l",
+  ज़: "z",
+  ड़: "r",
+  ढ़: "rh",
+};
+const HI_MATRA: Record<string, string> = {
+  "ा": "a",
+  "ि": "i",
+  "ी": "i",
+  "ु": "u",
+  "ू": "u",
+  "ृ": "ri",
+  "े": "e",
+  "ै": "ai",
+  "ो": "o",
+  "ौ": "au",
+  "ॉ": "o",
+  "ॅ": "e",
+};
+const HI_NUKTA: Record<string, string> = { क: "q", ख: "kh", ग: "gh", ज: "z", ड: "r", ढ: "rh", फ: "f" };
+
+function transliterateHi(value: string) {
+  const chars = [...value.normalize("NFC")];
+  let out = "";
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i];
+    if (ch === " " || ch === "-" || ch === "·") {
+      out += ch === "·" ? " " : ch;
+      continue;
+    }
+    if (ch === "ं" || ch === "ँ") {
+      out += "n";
+      continue;
+    }
+    if (HI_VOWEL[ch]) {
+      out += HI_VOWEL[ch];
+      continue;
+    }
+    if (!HI_CONS[ch]) continue;
+    let base = HI_CONS[ch];
+    let j = i + 1;
+    if (chars[j] === "़") {
+      base = HI_NUKTA[ch] ?? base;
+      j += 1;
+    }
+    if (chars[j] === "ं" || chars[j] === "ँ") {
+      base += "n";
+      j += 1;
+    }
+    const mark = chars[j];
+    if (mark === "्") {
+      out += base;
+      i = j;
+      continue;
+    }
+    if (HI_MATRA[mark]) {
+      out += base + HI_MATRA[mark];
+      i = j;
+      continue;
+    }
+    const ahead = chars.slice(j);
+    const next = ahead[0];
+    const afterNukta = next && HI_CONS[next] ? (ahead[1] === "़" ? ahead[2] : ahead[1]) : "";
+    const drop =
+      ahead.length === 0 ||
+      Boolean(HI_CONS[next] && HI_MATRA[afterNukta]) ||
+      !ahead.some((item) => HI_MATRA[item] || HI_VOWEL[item]);
+    out += drop ? base : `${base}a`;
+    i = j - 1;
+  }
+  return out
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/(^|[\s-])(\p{L})/gu, (_, gap: string, letter: string) => gap + letter.toUpperCase());
+}
+
 function englishName(place: { name: string; en: string }) {
   const en = place.en.trim();
-  if (!en || en === place.name || /[\u0900-\u097F]/.test(en)) return "";
-  return en;
+  if (en && en !== place.name && !/[\u0900-\u097F]/.test(en)) return en;
+  return transliterateHi(place.name);
 }
 
 function onRoadKm(place: Place) {
@@ -507,7 +630,7 @@ function stopsFromLabels(
       ({
         id: `way-${spot.lat.toFixed(3)}-${spot.lng.toFixed(3)}`,
         name: spot.name,
-        en: spot.name,
+        en: spot.en && !/[\u0900-\u097F]/.test(spot.en) ? spot.en : transliterateHi(spot.name) || spot.name,
         lat: spot.lat,
         lng: spot.lng,
         km: 0,
@@ -654,7 +777,6 @@ export function BharatMap() {
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [stopLeg, setStopLeg] = useState<Record<string, { km: number; seconds: number }>>({});
   const [listOpen, setListOpen] = useState(false);
   const [sacredMode, setSacredMode] = useState(false);
   const [filter, setFilter] = useState<Filter>("सभी");
@@ -838,63 +960,6 @@ export function BharatMap() {
     const merged = mergeStopRows(along, labeled, selected.id);
     return merged.length >= 2 ? merged : along;
   }, [selected, active, places, roadLabels, statesReady]);
-
-  useEffect(() => {
-    if (typeof active !== "object" || stops.length < 2 || routePick > 0) return;
-    const origin = home ?? places.find((place) => place.km === 0) ?? null;
-    if (!origin) return;
-    let cancelled = false;
-    const known: Record<string, { km: number; seconds: number }> = {
-      [origin.id]: { km: 0, seconds: 0 },
-    };
-    if (selected) known[selected.id] = { km: active.km, seconds: active.seconds };
-    setStopLeg(known);
-    const pending = stops
-      .map((row) => row.place)
-      .filter(
-        (place) =>
-          place.id !== origin.id &&
-          place.id !== selected?.id &&
-          (place.kind === "शहर" || place.kind === "राजधानी"),
-      );
-    void Promise.all(
-      pending.map(async (place) => {
-        const key = `${origin.id}>${place.id}`;
-        const cached = roadCache.current.get(key);
-        if (cached === "none") return [place.id, null] as const;
-        if (cached) return [place.id, { km: cached.km, seconds: cached.seconds }] as const;
-        try {
-          const result = await getGoogleRoad({
-            data: {
-              lat: place.lat,
-              lng: place.lng,
-              fromLat: origin.lat,
-              fromLng: origin.lng,
-              fromName: placeQuery(origin),
-            },
-          });
-          if (result) {
-            const prev = roadCache.current.get(key);
-            if (!(prev && prev !== "none" && prev.shaped)) roadCache.current.set(key, result);
-          } else roadCache.current.set(key, "none");
-          return [place.id, result ? { km: result.km, seconds: result.seconds } : null] as const;
-        } catch {
-          return [place.id, null] as const;
-        }
-      }),
-    ).then((rows) => {
-      if (cancelled) return;
-      setStopLeg((prev) => {
-        const next = { ...prev, [origin.id]: { km: 0, seconds: 0 } };
-        if (selected) next[selected.id] = { km: active.km, seconds: active.seconds };
-        for (const [id, leg] of rows) if (leg) next[id] = leg;
-        return next;
-      });
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [stops, selected, active, places, home]);
 
   const results = useMemo(() => {
     const trimmed = query.trim();
@@ -2000,10 +2065,8 @@ export function BharatMap() {
                         share != null && typeof active === "object"
                           ? Math.round(share * active.seconds)
                           : null;
-                      const leg = stopLeg[place.id];
-                      const alongOnly = routePick > 0;
-                      const km = index === 0 ? 0 : alongOnly ? alongKm : (leg?.km ?? alongKm);
-                      const seconds = index === 0 ? 0 : alongOnly ? alongSeconds : (leg?.seconds ?? alongSeconds);
+                      const km = index === 0 ? 0 : alongKm;
+                      const seconds = index === 0 ? 0 : alongSeconds;
                       const next = stops[index + 1];
                       let hopKm: number | null = null;
                       let hopSeconds: number | null = null;
@@ -2011,19 +2074,8 @@ export function BharatMap() {
                         const nextShare = next.at / endAt;
                         const nextAlongKm = Math.round(nextShare * active.km);
                         const nextAlongSeconds = Math.round(nextShare * active.seconds);
-                        const nextLeg = stopLeg[next.place.id];
-                        const nextKm =
-                          index + 1 === stops.length - 1
-                            ? active.km
-                            : alongOnly
-                              ? nextAlongKm
-                              : (nextLeg?.km ?? nextAlongKm);
-                        const nextSeconds =
-                          index + 1 === stops.length - 1
-                            ? active.seconds
-                            : alongOnly
-                              ? nextAlongSeconds
-                              : (nextLeg?.seconds ?? nextAlongSeconds);
+                        const nextKm = index + 1 === stops.length - 1 ? active.km : nextAlongKm;
+                        const nextSeconds = index + 1 === stops.length - 1 ? active.seconds : nextAlongSeconds;
                         if (km != null && nextKm != null) {
                           const delta = nextKm - km;
                           const alongHop = Math.max(0, nextAlongKm - (alongKm ?? 0));
