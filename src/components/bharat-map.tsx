@@ -780,6 +780,7 @@ export function BharatMap() {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [listOpen, setListOpen] = useState(false);
   const [listRoad, setListRoad] = useState<Record<string, number>>({});
+  const [touristIds, setTouristIds] = useState<Set<string>>(new Set());
   const [sacredMode, setSacredMode] = useState(false);
   const [filter, setFilter] = useState<Filter>("सभी");
   const [limit, setLimit] = useState(40);
@@ -841,10 +842,16 @@ export function BharatMap() {
   useEffect(() => {
     if (!ready) return;
     let cancelled = false;
-    void Promise.all([import("@/data/places"), import("@/data/sacred"), import("@/data/tourist")]).then(([mod, sacred, tourist]) => {
+    void Promise.all([
+      import("@/data/places"),
+      import("@/data/sacred"),
+      import("@/data/tourist"),
+      import("@/data/tourist-names"),
+    ]).then(([mod, sacred, tourist, names]) => {
       if (cancelled) return;
       const all = mod.PLACES.concat(sacred.SACRED, tourist.TOURIST);
       rawRef.current = all;
+      setTouristIds(names.extraTouristIds(all));
       const origin =
         all.find((place) => place.id === homeIdRef.current) ??
         all.find((place) => place.id === DEFAULT_HOME) ??
@@ -989,10 +996,10 @@ export function BharatMap() {
                 : filter === "धार्मिक"
                   ? places.filter((place) => place.kind === "धार्मिक")
                   : filter === "पर्यटन"
-                    ? places.filter((place) => place.kind === "पर्यटन")
+                    ? places.filter((place) => place.kind === "पर्यटन" || touristIds.has(place.id))
                     : places.filter((place) => place.kind !== "तहसील" && place.kind !== "गाँव");
     return rows.slice().sort((a, b) => a.km - b.km || a.name.localeCompare(b.name, "hi"));
-  }, [filter, places]);
+  }, [filter, places, touristIds]);
 
   useEffect(() => {
     if (!listOpen || !home) return;
@@ -2208,7 +2215,10 @@ export function BharatMap() {
           <div className="flex shrink-0 items-center justify-between gap-3 px-4 pt-4 pb-2">
             <div>
               <h2 className="font-display text-2xl leading-none">नज़दीकी जगहें</h2>
-              <p className="mt-1 text-xs text-muted">किलोमीटर सड़क मार्ग के हैं</p>
+              <p className="mt-1 text-xs text-muted">
+                {filter === "पर्यटन" ? `${listed.length} स्थान · ` : ""}
+                किलोमीटर सड़क मार्ग के हैं
+              </p>
             </div>
             <button
               type="button"
