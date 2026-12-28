@@ -2162,7 +2162,7 @@ export function BharatMap() {
 
       {listOpen ? (
         <section className="sheet-in absolute inset-x-0 bottom-0 z-30 flex max-h-[70%] flex-col rounded-t-[1.6rem] border border-[#eadfce] bg-[#fffaf6] shadow-[0_-16px_40px_rgb(30_26_22/0.16)]">
-          <div className="flex items-center justify-between gap-3 px-4 pt-4 pb-2">
+          <div className="flex shrink-0 items-center justify-between gap-3 px-4 pt-4 pb-2">
             <div>
               <h2 className="font-display text-2xl leading-none">नज़दीकी जगहें</h2>
               <p className="mt-1 text-xs text-muted">{home?.name ?? "जयपुर"} से दूरी के क्रम में</p>
@@ -2176,7 +2176,7 @@ export function BharatMap() {
               <X className="size-5" />
             </button>
           </div>
-          <div className="flex gap-2 overflow-x-auto px-4 pb-2">
+          <div className="flex shrink-0 gap-2 overflow-x-auto px-4 pt-1 pb-3">
             {(["सभी", "धार्मिक", "पर्यटन", "राजधानी", "शहर", "कस्बे", "तहसील", "गाँव"] as const).map((item) => (
               <button
                 key={item}
@@ -2187,7 +2187,7 @@ export function BharatMap() {
                   listRef.current?.scrollTo({ top: 0 });
                 }}
                 className={
-                  "h-10 shrink-0 rounded-full px-3 text-sm font-medium " +
+                  "h-10 shrink-0 rounded-full px-3.5 text-sm font-semibold " +
                   (filter === item ? "bg-jaipur text-paper" : "bg-paper text-ink")
                 }
               >
