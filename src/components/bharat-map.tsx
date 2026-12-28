@@ -236,7 +236,7 @@ function featureBox(feature: GeoJSON.Feature): [number, number, number, number] 
   return [south, west, north, east];
 }
 
-type Filter = "सभी" | "शहर" | "कस्बे" | "राजधानी" | "तहसील" | "गाँव" | "धार्मिक";
+type Filter = "सभी" | "शहर" | "कस्बे" | "राजधानी" | "तहसील" | "गाँव" | "धार्मिक" | "पर्यटन";
 
 function formatKm(km: number) {
   return new Intl.NumberFormat("en-IN").format(km);
@@ -374,6 +374,7 @@ function englishName(place: { name: string; en: string }) {
 function onRoadKm(place: Place) {
   if (place.kind === "राजधानी" || (place.kind === "शहर" && place.tier <= 1)) return 4;
   if (place.kind === "शहर") return 3;
+  if (place.kind === "पर्यटन") return place.tier <= 2 ? 4 : 2.5;
   if (place.kind === "कस्बा" || place.kind === "तहसील") return 1.6;
   return 0;
 }
@@ -404,7 +405,7 @@ function stopsAlong(
   const hits: { place: Place; at: number; off: number }[] = [];
   for (const place of places) {
     const major = place.kind === "शहर" || place.kind === "राजधानी";
-    const town = place.kind === "कस्बा";
+    const town = place.kind === "कस्बा" || place.kind === "पर्यटन";
     const tehsil = place.kind === "तहसील";
     if (!major && !town && !tehsil && place.id !== dest.id) continue;
     const said = googleSaid(place, named);
@@ -839,9 +840,9 @@ export function BharatMap() {
   useEffect(() => {
     if (!ready) return;
     let cancelled = false;
-    void Promise.all([import("@/data/places"), import("@/data/sacred")]).then(([mod, sacred]) => {
+    void Promise.all([import("@/data/places"), import("@/data/sacred"), import("@/data/tourist")]).then(([mod, sacred, tourist]) => {
       if (cancelled) return;
-      const all = mod.PLACES.concat(sacred.SACRED);
+      const all = mod.PLACES.concat(sacred.SACRED, tourist.TOURIST);
       rawRef.current = all;
       const origin =
         all.find((place) => place.id === homeIdRef.current) ??
@@ -986,7 +987,9 @@ export function BharatMap() {
                 ? places.filter((place) => place.kind === "गाँव")
                 : filter === "धार्मिक"
                   ? places.filter((place) => place.kind === "धार्मिक")
-                  : places.filter((place) => place.kind !== "तहसील" && place.kind !== "गाँव");
+                  : filter === "पर्यटन"
+                    ? places.filter((place) => place.kind === "पर्यटन")
+                    : places.filter((place) => place.kind !== "तहसील" && place.kind !== "गाँव");
     return rows.slice().sort((a, b) => a.km - b.km || a.name.localeCompare(b.name, "hi"));
   }, [filter, places]);
 
@@ -1419,7 +1422,9 @@ export function BharatMap() {
                 ? "#c2410c"
                 : place.kind === "धार्मिक"
                   ? "#e07a14"
-                  : capital
+                  : place.kind === "पर्यटन"
+                    ? "#155e75"
+                    : capital
                     ? "#1e4b8f"
                     : place.tier === 1
                       ? "#9a3412"
@@ -1610,7 +1615,9 @@ export function BharatMap() {
               "place-label",
               place.kind === "धार्मिक"
                 ? "is-sacred"
-                : capital
+                : place.kind === "पर्यटन"
+                  ? "is-tourist"
+                  : capital
                   ? "is-capital"
                   : place.kind === "शहर" || place.kind === "राजधानी"
                     ? "is-shehar"
@@ -2170,7 +2177,7 @@ export function BharatMap() {
             </button>
           </div>
           <div className="flex gap-2 overflow-x-auto px-4 pb-2">
-            {(["सभी", "धार्मिक", "राजधानी", "शहर", "कस्बे", "तहसील", "गाँव"] as const).map((item) => (
+            {(["सभी", "धार्मिक", "पर्यटन", "राजधानी", "शहर", "कस्बे", "तहसील", "गाँव"] as const).map((item) => (
               <button
                 key={item}
                 type="button"

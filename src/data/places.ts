@@ -1,4 +1,4 @@
-export type Kind = "राजधानी" | "शहर" | "कस्बा" | "तहसील" | "गाँव" | "धार्मिक"
+export type Kind = "राजधानी" | "शहर" | "कस्बा" | "तहसील" | "गाँव" | "धार्मिक" | "पर्यटन"
 export type Place = {
   id: string
   name: string
