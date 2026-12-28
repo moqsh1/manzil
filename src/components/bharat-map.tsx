@@ -372,10 +372,9 @@ function englishName(place: { name: string; en: string }) {
 }
 
 function onRoadKm(place: Place) {
-  if (place.kind === "राजधानी" || (place.kind === "शहर" && place.tier <= 1)) return 4;
-  if (place.kind === "शहर") return 3;
-  if (place.kind === "पर्यटन") return 1.5;
-  if (place.kind === "कस्बा" || place.kind === "तहसील") return 1.6;
+  if (place.kind === "राजधानी" || (place.kind === "शहर" && place.tier <= 1)) return 5;
+  if (place.kind === "शहर") return 4;
+  if (place.kind === "कस्बा" || place.kind === "तहसील") return 3;
   return 0;
 }
 
@@ -405,12 +404,10 @@ function stopsAlong(
   const hits: { place: Place; at: number; off: number }[] = [];
   for (const place of places) {
     const major = place.kind === "शहर" || place.kind === "राजधानी";
-    const town = place.kind === "कस्बा" || place.kind === "पर्यटन";
+    const town = place.kind === "कस्बा";
     const tehsil = place.kind === "तहसील";
     if (!major && !town && !tehsil && place.id !== dest.id) continue;
-    const said = googleSaid(place, named);
-    const famousTown = (place.kind === "कस्बा" || place.kind === "शहर") && place.pop >= 8000;
-    const limit = place.id === dest.id ? 12 : said ? 20 : famousTown ? 12 : onRoadKm(place);
+    const limit = place.id === dest.id ? 12 : onRoadKm(place);
     let bestOff = Infinity;
     let bestAt = 0;
     const py = place.lat * 111;
@@ -438,15 +435,15 @@ function stopsAlong(
       }
     }
     if (bestOff > limit) continue;
-    if (place.kind === "पर्यटन" && place.id !== dest.id && !said) {
-      const fromStart = haversineKm(path[0][0], path[0][1], place.lat, place.lng);
-      if (fromStart < 14 || bestAt < 12) continue;
-    }
     hits.push({ place, at: bestAt, off: bestOff });
   }
-  const destHit = hits.find((row) => row.place.id === dest.id);
-  const endAt = (destHit?.at ?? cum[cum.length - 1]) + 6;
-  const onWay = hits.filter((row) => row.place.id === dest.id || row.at <= endAt);
+  const roadEnd = cum[cum.length - 1];
+  const onWay = hits.filter((row) => {
+    if (row.place.id === dest.id) return true;
+    if (row.at < 10) return false;
+    if (row.at > roadEnd - 12 && row.place.kind !== "शहर" && row.place.kind !== "राजधानी") return false;
+    return row.at <= roadEnd + 6;
+  });
   onWay.sort((a, b) => a.at - b.at || a.place.tier - b.place.tier);
   const kept: typeof onWay = [];
   const rank = (row: (typeof onWay)[number]) =>
@@ -1017,7 +1014,18 @@ export function BharatMap() {
   const stops = useMemo(() => {
     if (!selected || typeof active !== "object" || active.path.length < 2) return [];
     if (selected.km === 0) return [];
-    return stopsFromGoogle(active.path, active.along ?? [], places, selected, home);
+    const google = stopsFromGoogle(active.path, active.along ?? [], places, selected, home);
+    const named = stopsAlong(active.path, places, selected, home, []);
+    const seen = new Set(named.map((row) => foldName(row.place.name)));
+    const extra = google.filter((row) => {
+      if (row.place.id === selected.id || row.place.id === home?.id) return false;
+      const key = foldName(row.place.name);
+      return Boolean(key) && !seen.has(key);
+    });
+    const rows = [...named, ...extra].sort((a, b) => a.at - b.at);
+    const destAt = rows.findIndex((row) => row.place.id === selected.id);
+    if (destAt >= 0 && destAt !== rows.length - 1) rows.push(rows.splice(destAt, 1)[0]);
+    return rows.length >= 2 ? rows : google;
   }, [selected, active, places, home, statesReady]);
 
   const results = useMemo(() => {
