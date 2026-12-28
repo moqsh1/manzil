@@ -374,7 +374,7 @@ function englishName(place: { name: string; en: string }) {
 function onRoadKm(place: Place) {
   if (place.kind === "राजधानी" || (place.kind === "शहर" && place.tier <= 1)) return 4;
   if (place.kind === "शहर") return 3;
-  if (place.kind === "पर्यटन") return place.tier <= 2 ? 4 : 2.5;
+  if (place.kind === "पर्यटन") return 1.5;
   if (place.kind === "कस्बा" || place.kind === "तहसील") return 1.6;
   return 0;
 }
@@ -437,7 +437,12 @@ function stopsAlong(
         bestAt = cum[i - 1] + t * Math.hypot(dx, dy);
       }
     }
-    if (bestOff <= limit) hits.push({ place, at: bestAt, off: bestOff });
+    if (bestOff > limit) continue;
+    if (place.kind === "पर्यटन" && place.id !== dest.id && !said) {
+      const fromStart = haversineKm(path[0][0], path[0][1], place.lat, place.lng);
+      if (fromStart < 14 || bestAt < 12) continue;
+    }
+    hits.push({ place, at: bestAt, off: bestOff });
   }
   const destHit = hits.find((row) => row.place.id === dest.id);
   const endAt = (destHit?.at ?? cum[cum.length - 1]) + 6;
@@ -2167,11 +2172,8 @@ export function BharatMap() {
                               {km != null ? (
                                 <>
                                   <span className="font-medium text-jaipur"> ({formatKm(km)} किमी)</span>
-                                  {seconds != null ? (
-                                    <span className="font-medium text-[#737373]">
-                                      {" "}
-                                      {index === 0 ? "0 मिनट" : formatDrive(seconds)}
-                                    </span>
+                                  {seconds != null && index > 0 ? (
+                                    <span className="font-medium text-[#737373]"> {formatDrive(seconds)}</span>
                                   ) : null}
                                 </>
                               ) : (
