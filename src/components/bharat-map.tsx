@@ -914,11 +914,12 @@ export function BharatMap() {
     void Promise.all([
       import("@/data/places"),
       import("@/data/sacred"),
+      import("@/data/tirtha"),
       import("@/data/tourist"),
       import("@/data/tourist-names"),
-    ]).then(([mod, sacred, tourist, names]) => {
+    ]).then(([mod, sacred, tirtha, tourist, names]) => {
       if (cancelled) return;
-      const all = mod.PLACES.concat(sacred.SACRED, tourist.TOURIST);
+      const all = mod.PLACES.concat(sacred.SACRED, tirtha.TIRTHA, tourist.TOURIST);
       rawRef.current = all;
       setTouristIds(names.extraTouristIds(all));
       const origin =
