@@ -3,7 +3,7 @@ import { ArrowUp, Clock, List, Map as MapIcon, Search, X } from "lucide-react";
 import type { Place } from "@/data/places";
 import { INDIA_SKETCH, INDIA_SKETCH_BOX } from "@/data/india-sketch";
 import districtHi from "@/data/district-hi.json";
-import { getGoogleRoad, getRoadKms, placesAlongRoad, type GoogleRoad, type RoadLabels } from "@/lib/google-road";
+import { getGoogleRoad, getRoadKms, type GoogleRoad, type RoadLabels, type RoadMark } from "@/lib/google-road";
 
 const leafletPromise = typeof window === "undefined" ? null : import("leaflet");
 const outlinePromise = import("@/data/india-outline.json");
@@ -668,22 +668,94 @@ function stopsFromLabels(
   return unique;
 }
 
-function mergeStopRows(
-  along: { place: Place; at: number }[],
-  labeled: { place: Place; at: number }[],
-  destId: string,
+function pointAlong(path: [number, number][], lat: number, lng: number) {
+  let bestOff = Infinity;
+  let bestAt = 0;
+  let cum = 0;
+  const py = lat * 111;
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1];
+    const b = path[i];
+    const cos = Math.cos((a[0] * Math.PI) / 180);
+    const ax = a[1] * 111 * cos;
+    const bx = b[1] * 111 * cos;
+    const ay = a[0] * 111;
+    const by = b[0] * 111;
+    const px = lng * 111 * cos;
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    let t = len2 === 0 ? 0 : ((px - ax) * dx + (py - ay) * dy) / len2;
+    if (t < 0) t = 0;
+    else if (t > 1) t = 1;
+    const off = Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+    const seg = Math.hypot(dx, dy);
+    if (off < bestOff) {
+      bestOff = off;
+      bestAt = cum + t * seg;
+    }
+    cum += seg;
+  }
+  return { off: bestOff, at: bestAt };
+}
+
+function stopsFromGoogle(
+  path: [number, number][],
+  marks: RoadMark[],
+  catalog: Place[],
+  dest: Place,
+  origin: Place | null,
 ) {
   const rows: { place: Place; at: number }[] = [];
-  const names = new Set<string>();
-  for (const row of [...along, ...labeled]) {
-    const key = foldName(row.place.name);
-    if (!key || names.has(key) || !hasHindi(row.place.name)) continue;
-    names.add(key);
-    rows.push(row);
+  const start = origin ?? catalog.find((place) => place.km === 0) ?? null;
+  if (start) rows.push({ place: start, at: 0 });
+  const used = new Set<string>(start ? [foldName(start.name), foldName(start.en)] : []);
+  const ranked = marks
+    .map((mark) => ({ mark, ...pointAlong(path, mark.lat, mark.lng) }))
+    .filter((row) => row.off <= 18 && row.at > 6)
+    .sort((a, b) => a.at - b.at);
+  for (const row of ranked) {
+    const key = foldName(row.mark.name);
+    if (!key || used.has(key) || key === foldName(dest.name) || key === foldName(dest.en)) continue;
+    if (haversineKm(path[0][0], path[0][1], row.mark.lat, row.mark.lng) < 8) continue;
+    let match: Place | null = null;
+    let matchKm = Infinity;
+    for (const place of catalog) {
+      if (foldName(place.name) !== key && foldName(place.en) !== key) continue;
+      const km = haversineKm(row.mark.lat, row.mark.lng, place.lat, place.lng);
+      if (km > 18 || km >= matchKm) continue;
+      match = place;
+      matchKm = km;
+    }
+    used.add(key);
+    if (match) {
+      rows.push({ place: match, at: row.at });
+      continue;
+    }
+    rows.push({
+      place: {
+        id: `gmark-${row.mark.lat.toFixed(3)}-${row.mark.lng.toFixed(3)}`,
+        name: row.mark.name,
+        en: "",
+        lat: row.mark.lat,
+        lng: row.mark.lng,
+        km: 0,
+        pop: 0,
+        tier: 3,
+        kind: "कस्बा",
+        state: stateHindiAt(row.mark.lat, row.mark.lng),
+      },
+      at: row.at,
+    });
   }
-  rows.sort((a, b) => a.at - b.at);
-  const destAt = rows.findIndex((row) => row.place.id === destId);
-  if (destAt > 0 && destAt !== rows.length - 1) rows.push(rows.splice(destAt, 1)[0]);
+  const endAt = path.reduce((sum, point, index) => {
+    if (index === 0) return 0;
+    const prev = path[index - 1];
+    return sum + haversineKm(prev[0], prev[1], point[0], point[1]);
+  }, 0);
+  rows.push({ place: dest, at: Math.max(endAt, rows.at(-1)?.at ?? 0) });
+  const destAt = rows.findIndex((row) => row.place.id === dest.id);
+  if (destAt >= 0 && destAt !== rows.length - 1) rows.push(rows.splice(destAt, 1)[0]);
   return rows;
 }
 
@@ -804,7 +876,6 @@ export function BharatMap() {
   const districtPaintRef = useRef<(() => void) | null>(null);
   const [road, setRoad] = useState<RoadRoute | "none" | "loading" | "idle">("idle");
   const [routePick, setRoutePick] = useState(0);
-  const [roadLabels, setRoadLabels] = useState<RoadLabels | null>(null);
   const [statesReady, setStatesReady] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
   const roadCache = useRef(new Map<string, RoadRoute | "none">());
@@ -943,37 +1014,11 @@ export function BharatMap() {
     };
   }, []);
 
-  useEffect(() => {
-    if (typeof active !== "object" || active.path.length < 2) {
-      setRoadLabels(null);
-      return;
-    }
-    let cancelled = false;
-    const path =
-      active.path.length > 140
-        ? Array.from({ length: 140 }, (_, index) => active.path[Math.round((index * (active.path.length - 1)) / 139)])
-        : active.path;
-    placesAlongRoad({ data: { path, via: active.via } })
-      .then((labels) => {
-        if (!cancelled) setRoadLabels(labels);
-      })
-      .catch(() => {
-        if (!cancelled) setRoadLabels(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [active]);
-
   const stops = useMemo(() => {
     if (!selected || typeof active !== "object" || active.path.length < 2) return [];
     if (selected.km === 0) return [];
-    const along = stopsAlong(active.path, places, selected, null, active.along ?? []);
-    if (!roadLabels?.spots.length) return along;
-    const labeled = stopsFromLabels(active.path, roadLabels, places, selected, null);
-    const merged = mergeStopRows(along, labeled, selected.id);
-    return merged.length >= 2 ? merged : along;
-  }, [selected, active, places, roadLabels, statesReady]);
+    return stopsFromGoogle(active.path, active.along ?? [], places, selected, home);
+  }, [selected, active, places, home, statesReady]);
 
   const results = useMemo(() => {
     const trimmed = query.trim();
@@ -2166,7 +2211,7 @@ export function BharatMap() {
                           <div className={index < stops.length - 1 ? "min-w-0 pb-3" : "min-w-0"}>
                             <p className="text-base font-semibold leading-tight text-ink">
                               {place.name}
-                              {english ? (
+                              {english && english.toLowerCase() !== place.name.toLowerCase() ? (
                                 <span className="ml-1 font-medium text-[#6b645c]">{english}</span>
                               ) : null}
                               {km != null ? (
@@ -2181,7 +2226,7 @@ export function BharatMap() {
                               )}
                             </p>
                             <p className="text-xs text-muted">
-                              {index === 0 ? "शुरुआत" : index === stops.length - 1 ? "मंज़िल" : place.kind}
+                              {index === 0 ? "शुरुआत" : index === stops.length - 1 ? "मंज़िल" : place.id.startsWith("gmark-") ? "रास्ते में" : place.kind}
                               {place.state ? ` · ${place.state}` : ""}
                             </p>
                             {next && hopKm != null ? (

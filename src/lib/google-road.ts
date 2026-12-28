@@ -1,5 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 
+export type RoadMark = { name: string; lat: number; lng: number };
+
 export type GoogleRoad = {
   km: number;
   seconds: number;
@@ -7,14 +9,14 @@ export type GoogleRoad = {
   gapKm: number | null;
   near: string | null;
   path: [number, number][];
-  along?: string[];
-  routes: { km: number; seconds: number; via: string; path: [number, number][]; along?: string[] }[];
+  along?: RoadMark[];
+  routes: { km: number; seconds: number; via: string; path: [number, number][]; along?: RoadMark[] }[];
   shaped?: boolean;
   fallback?: boolean;
 };
 
 type Input = { lat: number; lng: number; fromLat?: number; fromLng?: number; fromName?: string; shape?: boolean };
-type Drive = { km: number; seconds: number; via: string; path: [number, number][]; along: string[] };
+type Drive = { km: number; seconds: number; via: string; path: [number, number][]; along: RoadMark[] };
 type Snap = { lat: number; lng: number; gapKm: number };
 
 const JAIPUR = { lat: 26.9124, lng: 75.7873 };
@@ -82,26 +84,47 @@ function routePath(
   return pts.length > 2 ? pts : [];
 }
 
-function routePlaces(text: string) {
-  const names: string[] = [];
+function routeMarks(text: string): RoadMark[] {
+  const re = /\[2,\[" in "\]\],\[2,\["([^"\\]{2,90})"\]\]/g;
+  const out: RoadMark[] = [];
   const seen = new Set<string>();
-  const re = /\[2,\[" in "\]\],\[2,\["([^"\\]{2,80})"\]\]/g;
   let match: RegExpExecArray | null;
   while ((match = re.exec(text))) {
-    for (const part of match[1].split(",")) {
-      const name = part
-        .replace(/\(.*?\)/g, " ")
-        .replace(/\s+/g, " ")
-        .trim();
-      if (name.length < 3) continue;
-      if (/^(NH|NE|SH)\b|Hwy|Expy|Road|Rd\b|Marg|Path|Underpass|Colony|Nagar GPRA/i.test(name)) continue;
-      const key = name.toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      names.push(name);
+    const raw = match[1];
+    const name = raw
+      .split(",")[0]
+      .replace(/\(.*?\)/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (name.length < 3) continue;
+    if (/nagar nigam|colony|gpra|kartavya|\b(rd|road|hwy|highway|expy|expressway|marg|path|cir|circle|pulia)\b/i.test(raw)) {
+      continue;
     }
+    if (/^(NH|NE|SH|Haryana|Rajasthan|Punjab|Delhi|Uttar Pradesh|Gujarat|Maharashtra|Bihar|Madhya Pradesh)$/i.test(name)) {
+      continue;
+    }
+    const back = text.slice(Math.max(0, match.index - 1200), match.index);
+    const coords = [...back.matchAll(/(-?\d+\.\d+),(-?\d{2}\.\d+),(-?\d{2}\.\d+)/g)];
+    let lat = 0;
+    let lng = 0;
+    let placed = false;
+    for (let i = coords.length - 1; i >= 0; i--) {
+      const mid = Number(coords[i][2]);
+      const last = Number(coords[i][3]);
+      if (last >= 6 && last <= 38 && mid >= 68 && mid <= 98) {
+        lat = last;
+        lng = mid;
+        placed = true;
+        break;
+      }
+    }
+    if (!placed) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ name, lat: Number(lat.toFixed(5)), lng: Number(lng.toFixed(5)) });
   }
-  return names;
+  return out;
 }
 
 function parseRoutes(raw: string, fromLat: number, fromLng: number, lat: number, lng: number): Drive[] {
@@ -126,7 +149,7 @@ function parseRoutes(raw: string, fromLat: number, fromLng: number, lat: number,
     const live = slice.match(/\[\[(\d{3,7}),"\d+ hr/);
     const seconds = live ? Number(live[1]) : row.seconds;
     const km = row.labelKm >= 10 ? Math.round(row.labelKm) : Math.round(row.labelKm * 10) / 10;
-    return { km, seconds, via: row.via, path: routePath(slice, fromLat, fromLng, lat, lng), along: routePlaces(slice) };
+    return { km, seconds, via: row.via, path: routePath(slice, fromLat, fromLng, lat, lng), along: routeMarks(slice) };
   }).filter((row) => row.km > 0 && row.seconds > 0);
 }
 
