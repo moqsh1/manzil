@@ -403,6 +403,7 @@ function stopsAlong(
   }
   const hits: { place: Place; at: number; off: number }[] = [];
   for (const place of places) {
+    if (place.note?.startsWith("बस स्टैंड") && place.id !== dest.id) continue;
     const major = place.kind === "शहर" || place.kind === "राजधानी";
     const town = place.kind === "कस्बा";
     const tehsil = place.kind === "तहसील";
@@ -916,11 +917,12 @@ export function BharatMap() {
       import("@/data/sacred"),
       import("@/data/tirtha"),
       import("@/data/soi"),
+      import("@/data/bus-stands"),
       import("@/data/tourist"),
       import("@/data/tourist-names"),
-    ]).then(([mod, sacred, tirtha, soi, tourist, names]) => {
+    ]).then(([mod, sacred, tirtha, soi, bus, tourist, names]) => {
       if (cancelled) return;
-      const all = mod.PLACES.concat(sacred.SACRED, tirtha.TIRTHA, soi.SOI, tourist.TOURIST);
+      const all = mod.PLACES.concat(sacred.SACRED, tirtha.TIRTHA, soi.SOI, bus.BUS_STANDS, tourist.TOURIST);
       rawRef.current = all;
       setTouristIds(names.extraTouristIds(all));
       const origin =
