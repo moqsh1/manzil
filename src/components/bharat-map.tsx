@@ -1184,6 +1184,8 @@ export function BharatMap() {
         const coarse = window.matchMedia("(pointer: coarse)").matches;
         map = L.map(hostRef.current, {
           zoomControl: false,
+          zoomSnap: 0,
+          zoomDelta: 0.5,
           minZoom: 4,
           maxZoom: 13,
           zoomAnimation: !coarse,
@@ -1200,7 +1202,18 @@ export function BharatMap() {
         map.attributionControl.setPrefix(
           'Developed by - मनोज लालवानी | <a href="https://leafletjs.com" title="A JavaScript library for interactive maps">Leaflet</a>',
         );
-        map.fitBounds(INDIA_BOUNDS, { paddingTopLeft: [8, 78], paddingBottomRight: [8, 16] });
+        const frameIndia = (animate: boolean) => {
+          if (!map) return;
+          map.fitBounds(INDIA_BOUNDS, {
+            paddingTopLeft: [8, 78],
+            paddingBottomRight: [8, 16],
+            animate,
+          });
+          const nudge = () => map?.setZoom(map.getZoom() + 0.45, { animate: false });
+          if (animate) map.once("moveend", nudge);
+          else nudge();
+        };
+        frameIndia(false);
         mapRef.current = map;
         const indiaZoom = map.getZoom();
         const routePane = map.createPane("route");
@@ -1778,12 +1791,7 @@ export function BharatMap() {
             else map.flyTo([lat, lng], zoom, { duration: 0.45 });
           },
           india() {
-            if (!map) return;
-            map.fitBounds(INDIA_BOUNDS, {
-              paddingTopLeft: [8, 78],
-              paddingBottomRight: [8, 16],
-              animate: !reduce,
-            });
+            frameIndia(!reduce);
           },
           select(id, from) {
             selectedRef.id = id;
@@ -1818,7 +1826,8 @@ export function BharatMap() {
       const header = document.querySelector("header");
       const headerBottom = header?.getBoundingClientRect().bottom ?? 0;
       const north = map.latLngToContainerPoint([INDIA_BOUNDS[1][0], 82.7]);
-      const mid = (headerBottom + north.y) / 2;
+      const landTop = Math.max(north.y, 56);
+      const mid = (headerBottom + landTop) / 2;
       el.style.top = `${Math.round(mid - el.offsetHeight / 2)}px`;
     };
     place();
