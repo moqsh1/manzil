@@ -55,7 +55,7 @@ const CAPITAL: Record<string, string[]> = {
   दिल्ली: ["नई दिल्ली", "दिल्ली"],
   नागालैंड: ["कोहिमा"],
   "पश्चिम बंगाल": ["कोलकाता"],
-  पुदुच्चेरी: ["पुदुच्चेरी"],
+  पुडुचेरी: ["पुडुचेरी"],
   बिहार: ["पटना"],
   मणिपुर: ["इम्फाल"],
   "मध्य प्रदेश": ["भोपाल"],
@@ -117,7 +117,7 @@ const STATE_HI: Record<string, string> = {
   Mizoram: "मिज़ोरम",
   Nagaland: "नागालैंड",
   Orissa: "ओडिशा",
-  Puducherry: "पुदुच्चेरी",
+  Puducherry: "पुडुचेरी",
   Punjab: "पंजाब",
   Rajasthan: "राजस्थान",
   Sikkim: "सिक्किम",
@@ -915,11 +915,12 @@ export function BharatMap() {
       import("@/data/places"),
       import("@/data/sacred"),
       import("@/data/tirtha"),
+      import("@/data/soi"),
       import("@/data/tourist"),
       import("@/data/tourist-names"),
-    ]).then(([mod, sacred, tirtha, tourist, names]) => {
+    ]).then(([mod, sacred, tirtha, soi, tourist, names]) => {
       if (cancelled) return;
-      const all = mod.PLACES.concat(sacred.SACRED, tirtha.TIRTHA, tourist.TOURIST);
+      const all = mod.PLACES.concat(sacred.SACRED, tirtha.TIRTHA, soi.SOI, tourist.TOURIST);
       rawRef.current = all;
       setTouristIds(names.extraTouristIds(all));
       const origin =

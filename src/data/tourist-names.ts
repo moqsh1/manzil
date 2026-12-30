@@ -144,7 +144,7 @@ const HINTS: [string, string, number, number][] = [
   ["Chidambaram", "तमिलनाडु", 11.4, 79.69],
   ["Tiruvannamalai", "तमिलनाडु", 12.23, 79.07],
   ["Palani", "तमिलनाडु", 10.45, 77.52],
-  ["Puducherry", "पुदुच्चेरी", 11.94, 79.83],
+  ["Puducherry", "पुडुचेरी", 11.94, 79.83],
   ["Hyderabad", "तेलंगाना", 17.39, 78.49],
   ["Warangal", "तेलंगाना", 18, 79.58],
   ["Visakhapatnam", "आंध्र प्रदेश", 17.69, 83.22],
