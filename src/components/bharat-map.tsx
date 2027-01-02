@@ -842,6 +842,7 @@ export function BharatMap() {
     india: () => void;
     select: (id: string | null, fromId?: string | null) => void;
     showRoute: (path: [number, number][], covered?: boolean) => void;
+    pinHere: (point: { lat: number; lng: number } | null) => void;
   } | null>(null);
   const [ready, setReady] = useState(false);
   const [hintOn, setHintOn] = useState(true);
@@ -859,6 +860,10 @@ export function BharatMap() {
   const [homeId, setHomeId] = useState(readHomeId);
   const [homeOpen, setHomeOpen] = useState(false);
   const [homeQuery, setHomeQuery] = useState("");
+  const [here, setHere] = useState<{ lat: number; lng: number } | null>(null);
+  const [hereOn, setHereOn] = useState(false);
+  const [hereBusy, setHereBusy] = useState(false);
+  const [hereMsg, setHereMsg] = useState("");
   const placesRef = useRef<Place[]>([]);
   const rawRef = useRef<Place[]>([]);
   const homeRef = useRef<{ id: string; lat: number; lng: number; name: string } | null>(null);
@@ -881,9 +886,26 @@ export function BharatMap() {
     () => places.find((place) => place.id === homeId) ?? places.find((place) => place.km === 0) ?? null,
     [places, homeId],
   );
+  const herePlace = useMemo<Place | null>(() => {
+    if (!hereOn || !here) return null;
+    return {
+      id: "here",
+      name: "यहाँ",
+      en: "",
+      lat: here.lat,
+      lng: here.lng,
+      km: 0,
+      pop: 0,
+      tier: 1,
+      kind: "शहर",
+      state: "",
+      note: "आपकी मौजूदा जगह",
+    };
+  }, [hereOn, here]);
+  const measure = herePlace ?? home;
   const straightKm = selected ? selected.km : 0;
   const aim = selected
-    ? bearingBetween(home?.lat ?? JAIPUR.lat, home?.lng ?? JAIPUR.lng, selected.lat, selected.lng)
+    ? bearingBetween(measure?.lat ?? JAIPUR.lat, measure?.lng ?? JAIPUR.lng, selected.lat, selected.lng)
     : 0;
   const active = useMemo(() => {
     if (typeof road !== "object") return road;
@@ -952,7 +974,7 @@ export function BharatMap() {
   }, [sacredMode]);
 
   useEffect(() => {
-    const origin = home;
+    const origin = measure;
     if (!selected || !origin || origin.id === selected.id) {
       setRoad("idle");
       return;
@@ -972,7 +994,7 @@ export function BharatMap() {
         lng: selected.lng,
         fromLat: origin.lat,
         fromLng: origin.lng,
-        fromName: placeQuery(origin),
+        fromName: origin.en ? placeQuery(origin) : "",
         shape: true,
       },
     })
@@ -987,7 +1009,7 @@ export function BharatMap() {
     return () => {
       controller.cancelled = true;
     };
-  }, [selected, home]);
+  }, [selected, measure]);
 
   useEffect(() => {
     const trip = Boolean(selected && selected.km !== 0);
@@ -1014,11 +1036,11 @@ export function BharatMap() {
   const stops = useMemo(() => {
     if (!selected || typeof active !== "object" || active.path.length < 2) return [];
     if (selected.km === 0) return [];
-    const google = stopsFromGoogle(active.path, active.along ?? [], places, selected, home);
-    const named = stopsAlong(active.path, places, selected, home, []);
+    const google = stopsFromGoogle(active.path, active.along ?? [], places, selected, measure);
+    const named = stopsAlong(active.path, places, selected, measure, []);
     const seen = new Set(named.map((row) => foldName(row.place.name)));
     const extra = google.filter((row) => {
-      if (row.place.id === selected.id || row.place.id === home?.id) return false;
+      if (row.place.id === selected.id || row.place.id === measure?.id) return false;
       const key = foldName(row.place.name);
       return Boolean(key) && !seen.has(key);
     });
@@ -1026,7 +1048,7 @@ export function BharatMap() {
     const destAt = rows.findIndex((row) => row.place.id === selected.id);
     if (destAt >= 0 && destAt !== rows.length - 1) rows.push(rows.splice(destAt, 1)[0]);
     return rows.length >= 2 ? rows : google;
-  }, [selected, active, places, home, statesReady]);
+  }, [selected, active, places, measure, statesReady]);
 
   const results = useMemo(() => {
     const trimmed = query.trim();
@@ -1060,8 +1082,8 @@ export function BharatMap() {
   }, [filter, places, touristIds]);
 
   useEffect(() => {
-    if (!listOpen || !home) return;
-    const origin = home;
+    if (!listOpen || !measure) return;
+    const origin = measure;
     const missing = listed
       .slice(0, limit)
       .filter((place) => place.id !== origin.id && listRoad[`${origin.id}>${place.id}`] == null)
@@ -1072,7 +1094,7 @@ export function BharatMap() {
       data: {
         fromLat: origin.lat,
         fromLng: origin.lng,
-        fromName: placeQuery(origin),
+        fromName: origin.en ? placeQuery(origin) : "",
         points: missing.map((place) => ({ id: place.id, lat: place.lat, lng: place.lng })),
       },
     })
@@ -1099,7 +1121,7 @@ export function BharatMap() {
     return () => {
       stop = true;
     };
-  }, [listOpen, home, listed, limit, listRoad]);
+  }, [listOpen, measure, listed, limit, listRoad]);
 
   function searchPlaces(text: string) {
     const trimmed = text.trim();
@@ -1128,6 +1150,8 @@ export function BharatMap() {
     homeRef.current = origin;
     homeIdRef.current = place.id;
     setHomeId(place.id);
+    setHereOn(false);
+    setHereMsg("");
     try {
       localStorage.setItem(HOME_KEY, place.id);
     } catch {
@@ -1157,6 +1181,53 @@ export function BharatMap() {
     roadPathRef.current = null;
     mapApi.current?.select(null, null);
   }
+
+  function useHere() {
+    if (hereOn) {
+      setHereOn(false);
+      setHereMsg("");
+      return;
+    }
+    if (!navigator.geolocation) {
+      setHereMsg("इस फ़ोन पर जगह नहीं मिल रही");
+      return;
+    }
+    setHereBusy(true);
+    setHereMsg("");
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const point = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        setHere(point);
+        setHereOn(true);
+        setHereBusy(false);
+        mapApi.current?.fly(point.lat, point.lng);
+      },
+      () => {
+        setHereBusy(false);
+        setHereMsg("जगह की अनुमति दें, फिर फिर से दबाएँ");
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 15000 },
+    );
+  }
+
+  useEffect(() => {
+    const base = rawRef.current;
+    if (!base.length) return;
+    const saved =
+      base.find((place) => place.id === homeId) ?? base.find((place) => place.id === DEFAULT_HOME) ?? null;
+    const origin =
+      hereOn && here
+        ? { id: "here", lat: here.lat, lng: here.lng, name: "यहाँ" }
+        : saved
+          ? { id: saved.id, lat: saved.lat, lng: saved.lng, name: saved.name }
+          : null;
+    if (!origin) return;
+    homeRef.current = origin;
+    const next = withOriginKm(base, origin);
+    placesRef.current = next;
+    setPlaces(next);
+    mapApi.current?.pinHere(hereOn && here ? here : null);
+  }, [hereOn, here, homeId, ready]);
 
   function closeSheet() {
     setSheetOpen(false);
@@ -1783,6 +1854,7 @@ export function BharatMap() {
           paintDistricts(districtMod.default as GeoJSON.FeatureCollection);
         });
 
+        const hereLayer = L.layerGroup().addTo(map);
         mapApi.current = {
           fly(lat, lng) {
             if (!map) return;
@@ -1797,6 +1869,25 @@ export function BharatMap() {
             selectedRef.id = id;
             fromRef.id = from ?? null;
             sync();
+          },
+          pinHere(point) {
+            hereLayer.clearLayers();
+            if (!point) return;
+            L.circleMarker([point.lat, point.lng], {
+              radius: 8,
+              color: "#ffffff",
+              weight: 3,
+              fillColor: "#1d4ed8",
+              fillOpacity: 1,
+            }).addTo(hereLayer);
+            L.circleMarker([point.lat, point.lng], {
+              radius: 16,
+              color: "#1d4ed8",
+              weight: 1,
+              fillColor: "#1d4ed8",
+              fillOpacity: 0.18,
+              interactive: false,
+            }).addTo(hereLayer);
           },
           showRoute() {},
         };
@@ -1879,7 +1970,7 @@ export function BharatMap() {
             onClick={useJaipur}
             className="inline-flex h-10 w-[4.5rem] shrink-0 flex-col items-center justify-center rounded-2xl bg-[#c2410c] px-1.5 leading-none text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.25)]"
           >
-            <span className="max-w-full truncate text-[13px] font-semibold">{home?.name ?? "जयपुर"}</span>
+            <span className="max-w-full truncate text-[13px] font-semibold">{hereOn ? "यहाँ" : home?.name ?? "जयपुर"}</span>
             <span className="mt-0.5 text-[10px] font-medium text-white/90">से दूरी</span>
           </button>
           <div className="relative min-w-0 flex-1">
@@ -1969,6 +2060,16 @@ export function BharatMap() {
           </button>
           <button
             type="button"
+            onClick={useHere}
+            className={
+              "inline-flex h-9 shrink-0 items-center rounded-full px-3 text-[13px] font-semibold " +
+              (hereOn ? "bg-[#1d4ed8] text-white" : "bg-[#f4efe6] text-ink")
+            }
+          >
+            {hereBusy ? "ढूँढ रहे…" : hereOn ? "यहाँ से चालू" : "मेरी जगह"}
+          </button>
+          <button
+            type="button"
             onClick={() => {
               setListOpen((open) => !open);
               setSheetOpen(false);
@@ -2003,6 +2104,7 @@ export function BharatMap() {
             <span className="mt-0.5">स्थल</span>
           </button>
         </div>
+        {hereMsg ? <p className="px-2 pt-1 text-xs font-medium text-[#9a3412]">{hereMsg}</p> : null}
         </div>
         {homeOpen ? (
           <div className="relative mx-auto mt-2 max-w-lg">
@@ -2064,7 +2166,7 @@ export function BharatMap() {
               <div className="min-w-0">
                 <h2 className="font-display text-[1.85rem] leading-none tracking-tight text-ink">{selected.name}</h2>
                 <p className="mt-1.5 text-sm text-muted">
-                  {home && selected.id !== home.id ? `${home.name} से · ` : ""}
+                  {measure && selected.id !== measure.id ? `${measure.name} से · ` : ""}
                   {selected.state} · {selected.kind}
                   <span> · {selected.en}</span>
                 </p>
@@ -2339,7 +2441,7 @@ export function BharatMap() {
                     <span
                       className={
                         "shrink-0 text-right text-sm font-semibold " +
-                        (place.km === 0 || (home != null && (listRoad[`${home.id}>${place.id}`] ?? 0) > 0)
+                        (place.km === 0 || (measure != null && (listRoad[`${measure.id}>${place.id}`] ?? 0) > 0)
                           ? "text-jaipur"
                           : "text-muted")
                       }
@@ -2347,7 +2449,7 @@ export function BharatMap() {
                       {place.km === 0
                         ? "यहीं"
                         : (() => {
-                            const road = home ? listRoad[`${home.id}>${place.id}`] : undefined;
+                            const road = measure ? listRoad[`${measure.id}>${place.id}`] : undefined;
                             if (road && road > 0) return `${formatKm(road)} किमी`;
                             if (road === -1) return `${formatKm(place.km)} सीधी`;
                             return "…";
