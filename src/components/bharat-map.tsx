@@ -921,9 +921,12 @@ export function BharatMap() {
     : 0;
   const active = useMemo(() => {
     if (typeof road !== "object") return road;
-    const list = road.routes?.length
+    const list = (road.routes?.length
       ? road.routes
-      : [{ km: road.km, seconds: road.seconds, via: road.via, path: road.path, along: road.along }];
+      : [{ km: road.km, seconds: road.seconds, via: road.via, path: road.path, along: road.along }]
+    )
+      .slice()
+      .sort((a, b) => a.seconds - b.seconds || a.km - b.km);
     const pick = list[Math.min(routePick, list.length - 1)] ?? list[0];
     return { ...road, km: pick.km, seconds: pick.seconds, via: pick.via, path: pick.path, along: pick.along ?? [], routes: list };
   }, [road, routePick]);
@@ -1025,15 +1028,10 @@ export function BharatMap() {
 
   useEffect(() => {
     const trip = Boolean(selected && selected.km !== 0);
-    const suggested =
-      typeof road === "object" && road.routes?.[0]?.path && road.routes[0].path.length > 2
-        ? road.routes[0].path
-        : typeof road === "object" && road.path.length > 2
-          ? road.path
-          : null;
+    const suggested = typeof active === "object" && active.path.length > 2 ? active.path : null;
     roadPathRef.current = trip && suggested ? suggested : null;
     syncRef.current?.();
-  }, [road, selected]);
+  }, [active, selected]);
 
   useEffect(() => {
     let live = true;

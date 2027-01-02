@@ -150,7 +150,7 @@ function parseRoutes(raw: string, fromLat: number, fromLng: number, lat: number,
     const seconds = live ? Number(live[1]) : row.seconds;
     const km = row.labelKm >= 10 ? Math.round(row.labelKm) : Math.round(row.labelKm * 10) / 10;
     return { km, seconds, via: row.via, path: routePath(slice, fromLat, fromLng, lat, lng), along: routeMarks(slice) };
-  }).filter((row) => row.km > 0 && row.seconds > 0);
+  }).filter((row) => row.km > 0 && row.seconds > 0).sort((a, b) => a.seconds - b.seconds || a.km - b.km);
 }
 
 async function readRoutes(response: Response) {
@@ -534,7 +534,8 @@ export const getGoogleRoad = createServerFn({ method: "POST" })
     const lat = Number(data.lat.toFixed(5));
     const lng = Number(data.lng.toFixed(5));
     const listed = await googleDrive(fromLat, fromLng, lat, lng, data.fromName);
-    const routes = listed ? await ensureMainRoad(listed, fromLat, fromLng, lat, lng, data.fromName) : null;
+    const found = listed ? await ensureMainRoad(listed, fromLat, fromLng, lat, lng, data.fromName) : null;
+    const routes = found ? [...found].sort((a, b) => a.seconds - b.seconds || a.km - b.km) : null;
     if (routes) {
       const plain = { ...routes[0], gapKm: null, near: null, routes };
       const road = data.shape ? await shapeRoad(plain, fromLat, fromLng, lat, lng, lat, lng) : plain;
@@ -571,7 +572,8 @@ export const getGoogleRoad = createServerFn({ method: "POST" })
 
     const fallback = await googleDrive(fromLat, fromLng, destLat, destLng, data.fromName);
     if (!fallback) return null;
-    const plain = { ...fallback[0], gapKm, near, routes: fallback };
+    const ordered = [...fallback].sort((a, b) => a.seconds - b.seconds || a.km - b.km);
+    const plain = { ...ordered[0], gapKm, near, routes: ordered };
     const road = data.shape
       ? await shapeRoad(plain, fromLat, fromLng, destLat, destLng, lat, lng)
       : plain;
