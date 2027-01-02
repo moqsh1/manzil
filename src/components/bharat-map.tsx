@@ -404,6 +404,7 @@ function stopsAlong(
   const hits: { place: Place; at: number; off: number }[] = [];
   for (const place of places) {
     if (place.note?.startsWith("बस स्टैंड") && place.id !== dest.id) continue;
+    if (place.note?.startsWith("बाज़ार") && place.id !== dest.id) continue;
     const major = place.kind === "शहर" || place.kind === "राजधानी";
     const town = place.kind === "कस्बा";
     const tehsil = place.kind === "तहसील";
@@ -955,11 +956,12 @@ export function BharatMap() {
       import("@/data/tirtha"),
       import("@/data/soi"),
       import("@/data/bus-stands"),
+      import("@/data/bazaars"),
       import("@/data/tourist"),
       import("@/data/tourist-names"),
-    ]).then(([mod, sacred, tirtha, soi, bus, tourist, names]) => {
+    ]).then(([mod, sacred, tirtha, soi, bus, bazaar, tourist, names]) => {
       if (cancelled) return;
-      const all = mod.PLACES.concat(sacred.SACRED, tirtha.TIRTHA, soi.SOI, bus.BUS_STANDS, tourist.TOURIST);
+      const all = mod.PLACES.concat(sacred.SACRED, tirtha.TIRTHA, soi.SOI, bus.BUS_STANDS, bazaar.BAZAARS, tourist.TOURIST);
       rawRef.current = all;
       setTouristIds(names.extraTouristIds(all));
       const origin =
@@ -1268,7 +1270,7 @@ export function BharatMap() {
           zoomSnap: 0,
           zoomDelta: 0.5,
           minZoom: 4,
-          maxZoom: 13,
+          maxZoom: 16,
           zoomAnimation: !coarse,
           fadeAnimation: !coarse,
           markerZoomAnimation: false,
@@ -1320,6 +1322,14 @@ export function BharatMap() {
             attribution: "&copy; Esri · सीमाएँ geoBoundaries",
           },
         ).addTo(map);
+        const streetPane = map.createPane("streets");
+        streetPane.style.zIndex = "250";
+        streetPane.style.pointerEvents = "none";
+        const street = L.tileLayer(
+          "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+          { pane: "streets", maxZoom: 16, maxNativeZoom: 19 },
+        );
+        let streetsOn = false;
         const tilePane = map.getPane("tilePane");
         if (tilePane) tilePane.style.opacity = "0";
 
@@ -1595,12 +1605,30 @@ export function BharatMap() {
           paintDistrictNames();
           syncRef.current?.();
         };
+        const paintBase = () => {
+          if (!map) return;
+          const zoom = map.getZoom();
+          const show = zoom >= 10;
+          if (show && !streetsOn) {
+            street.addTo(map);
+            streetsOn = true;
+          } else if (!show && streetsOn) {
+            map.removeLayer(street);
+            streetsOn = false;
+          }
+          const fillOpacity = zoom >= 11 ? 0.04 : zoom >= 10 ? 0.14 : zoom >= 9 ? 0.4 : 0.74;
+          shape.eachLayer((layer) => {
+            (layer as import("leaflet").Path).setStyle({
+              fillOpacity,
+              opacity: zoom >= 13 ? 0.28 : 0.55,
+            });
+          });
+        };
         tiles.once("load", () => {
           if (tilePane) tilePane.style.opacity = "1";
-          shape.eachLayer((layer) => {
-            (layer as import("leaflet").Path).setStyle({ fillOpacity: 0.74 });
-          });
+          paintBase();
         });
+        map.on("zoomend", paintBase);
 
         const dots = L.layerGroup().addTo(map);
         const lineLayer = L.layerGroup().addTo(map);
@@ -1626,6 +1654,8 @@ export function BharatMap() {
                   ? "#e07a14"
                   : place.kind === "पर्यटन"
                     ? "#155e75"
+                    : place.note?.startsWith("बाज़ार")
+                      ? "#9a3412"
                     : capital
                     ? "#1e4b8f"
                     : place.tier === 1
@@ -1819,6 +1849,8 @@ export function BharatMap() {
                 ? "is-sacred"
                 : place.kind === "पर्यटन"
                   ? "is-tourist"
+                  : place.note?.startsWith("बाज़ार")
+                    ? "is-bazaar"
                   : capital
                   ? "is-capital"
                   : place.kind === "शहर" || place.kind === "राजधानी"

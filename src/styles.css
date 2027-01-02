@@ -162,6 +162,13 @@
   font-weight: 700;
 }
 
+.place-label.is-bazaar {
+  background: #9a3412;
+  color: #ffffff;
+  border-color: #7c2d12;
+  font-weight: 700;
+}
+
 .place-label.is-capital {
   background: #1e4b8f;
   color: #ffffff;
