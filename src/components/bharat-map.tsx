@@ -801,6 +801,18 @@ function formatDrive(seconds: number) {
   return parts.join(" ") || "1 मिनट";
 }
 
+function googleMapsHref(
+  from: { id: string; name: string; en: string; state: string; lat: number; lng: number } | null,
+  to: Place,
+) {
+  const dest = to.en ? placeQuery(to) : `${to.lat},${to.lng}`;
+  if (!from || from.id === to.id) {
+    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(dest)}`;
+  }
+  const origin = from.en ? placeQuery(from) : `${from.lat},${from.lng}`;
+  return `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(origin)}&destination=${encodeURIComponent(dest)}&travelmode=driving`;
+}
+
 function routeLine(via: string) {
   const parts = [
     ...new Set(
@@ -2171,15 +2183,25 @@ export function BharatMap() {
                   <span> · {selected.en}</span>
                 </p>
                 {selected.note ? <p className="mt-1 text-sm font-medium text-jaipur">{selected.note}</p> : null}
-                {selected.km !== 0 ? (
-                  <button
-                    type="button"
-                    onClick={() => setHome(selected)}
-                    className="mt-2 text-sm font-semibold text-[#146b2e]"
+                <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+                  {selected.km !== 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => setHome(selected)}
+                      className="text-sm font-semibold text-[#146b2e]"
+                    >
+                      इसे डिफ़ॉल्ट जगह बनाएँ
+                    </button>
+                  ) : null}
+                  <a
+                    href={googleMapsHref(measure, selected)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-sm font-semibold text-[#1d4ed8]"
                   >
-                    इसे डिफ़ॉल्ट जगह बनाएँ
-                  </button>
-                ) : null}
+                    गूगल मैप में खोलें
+                  </a>
+                </div>
               </div>
               <button
                 type="button"
